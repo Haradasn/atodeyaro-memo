@@ -1,9 +1,6 @@
-import { copy } from "@/copy/ja";
+import { HomeShell } from "@/home/HomeShell";
 
+// No DB read here: the shell paints at once and fetches /api/memos on the client.
 export default function Home() {
-  return (
-    <main>
-      <p className="meta">{copy.empty}</p>
-    </main>
-  );
+  return <HomeShell />;
 }
