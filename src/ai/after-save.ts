@@ -81,7 +81,7 @@ export async function retryStaleOrganize(now = new Date()): Promise<void> {
     );
     const retryable = organizer
       ? or(stalePending, wantsReorganize, and(or(eq(memos.organizeStatus, "failed"), eq(memos.organizeStatus, "skipped")), lt(memos.organizeAttempts, MAX_ATTEMPTS)))
-      : stalePending;
+      : or(stalePending, wantsReorganize); // without an organizer the run only clears "reorganizing"
     const rows = await db
       .select({ id: memos.id })
       .from(memos)

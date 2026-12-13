@@ -52,7 +52,10 @@ const sameInstant = (col: typeof memos.organizeRequestedAt, d: Date | null) =>
  * makes the guard miss, and the loop re-reads and asks the organizer again with the new notes. A reorganize
  * that fails leaves a done memo `done` (it stays "reorganizing" for the list-time retry).
  */
+const REASK_BUDGET_MS = 30_000;
+
 export async function organizeMemo(db: Db, id: string, organizer: Organizer | null, now: Date): Promise<void> {
+  const startedAt = Date.now();
   const [first] = await db.select().from(memos).where(eq(memos.id, id));
   if (!first) return;
 
@@ -62,6 +65,8 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
       .set({
         organizeStatus: sql`case when ${memos.organizeStatus} = 'done' then 'done' else 'skipped' end`,
         priorityReason: reasonFor(toRankable(first), now),
+        // Nothing will ever organize this memo: clear "reorganizing" instead of leaving it on forever.
+        ...(first.organizeRequestedAt ? { organizedAt: first.organizeRequestedAt } : {}),
       })
       .where(eq(memos.id, id));
     return;
@@ -95,7 +100,9 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
     const [memo] = attempt === 0 ? [first] : await db.select().from(memos).where(eq(memos.id, id));
     if (!memo) return;
     if (memo.organizeRequestedAt?.getTime() !== resultFor?.getTime()) {
-      // A note (or "organize again") arrived while the AI was thinking: ask again with what is there now.
+      // A note (or "organize again") arrived while the AI was thinking: ask again with what is there now,
+      // unless the run is already long - then leave it reorganizing for the list-time retry.
+      if (Date.now() - startedAt > REASK_BUDGET_MS) return;
       result = await organizeFor(memo);
       if (!result) return;
       resultFor = memo.organizeRequestedAt;

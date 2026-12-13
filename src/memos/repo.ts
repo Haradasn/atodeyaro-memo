@@ -71,12 +71,16 @@ export async function getMemo(db: Db, id: string): Promise<MemoDTO | null> {
   return row ? dto(db, row) : null;
 }
 
+/** organize_requested_at never moves backwards (a late or replayed request cannot un-request newer work). */
+export const requestedAtNotBackwards = (at: Date) =>
+  sql<Date>`greatest(coalesce(${memos.organizeRequestedAt}, 'epoch'::timestamptz), ${at.toISOString()}::timestamptz)`;
+
 /**
  * Marks the memo as needing another organize pass, in ONE UPDATE: attempts back to 0 and
  * organize_requested_at = `now`. organize_status is never touched (a done memo stays done).
  */
 export async function requestReorganize(db: Db, id: string, now: Date = new Date()): Promise<void> {
-  await db.update(memos).set({ organizeAttempts: 0, organizeRequestedAt: now }).where(eq(memos.id, id));
+  await db.update(memos).set({ organizeAttempts: 0, organizeRequestedAt: requestedAtNotBackwards(now) }).where(eq(memos.id, id));
 }
 
 /**
@@ -218,7 +222,7 @@ export async function releaseFields(db: Db, id: string, fields: EditableField[],
   const userEdited = fields.reduce<ReturnType<typeof sql>>((acc, f) => sql`array_remove(${acc}, ${f}::text)`, sql`${memos.userEdited}`);
   const [row] = await db
     .update(memos)
-    .set({ userEdited: userEdited as unknown as EditableField[], organizeAttempts: 0, organizeRequestedAt: now })
+    .set({ userEdited: userEdited as unknown as EditableField[], organizeAttempts: 0, organizeRequestedAt: requestedAtNotBackwards(now) })
     .where(eq(memos.id, id))
     .returning();
   return row ? dto(db, row, now) : null;

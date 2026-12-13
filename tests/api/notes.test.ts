@@ -167,3 +167,46 @@ test("list-time retry は要整理（付け足しあり）の memo を拾う。�
   await retryStaleOrganize(new Date());
   expect(ran).toEqual([]);
 });
+
+test("再送で再アームを直す：挿入後に再アームが失敗した状態からの再送で付け足しが拾われる", async () => {
+  const id = await create();
+  await settle(id);
+  await note(id, { text: "a", idempotencyKey: "lost" });
+  await (await getDb()).update(memos).set({ organizeRequestedAt: null, organizeAttempts: 2 }).where(eq(memos.id, id)); // re-arm never happened
+  scheduled.length = 0;
+  const again = await note(id, { text: "a", idempotencyKey: "lost" });
+  expect(again.status).toBe(200);
+  expect((await again.json()).memo).toMatchObject({ reorganizing: true, noteCount: 1 });
+  expect(scheduled).toHaveLength(1);
+  expect((await row(id)).organizeAttempts).toBe(0);
+});
+
+test("organize_requested_at は後ろへ戻らない", async () => {
+  const id = await create();
+  const future = new Date(Date.now() + 3600_000);
+  await (await getDb()).update(memos).set({ organizeRequestedAt: future }).where(eq(memos.id, id));
+  await ORGANIZE(req("POST"), ctx(id));
+  expect((await row(id)).organizeRequestedAt!.getTime()).toBe(future.getTime());
+});
+
+test("一覧の GET は maxDuration 60、AIなしでも付け足しで reorganizing が残り続けない", async () => {
+  expect((await import("@/app/api/memos/route")).maxDuration).toBe(60);
+  const id = await create();
+  await settle(id);
+  await note(id, { text: "x", idempotencyKey: "z" });
+  await retryStaleOrganize(new Date()); // organizer is null here
+  const { memo } = await (await GET(req("GET"), ctx(id))).json();
+  expect(memo.reorganizing).toBe(false);
+});
+
+test("手放した項目は次の整理で AI の値に上書きされる", async () => {
+  setOrganizerForTests(async () => ({ title: "AIの題", category: "仕事", deadline: null, effortMinutes: null, ambiguousTerms: [], clarifyQuestion: null }));
+  const id = await create();
+  await settle(id);
+  await PATCH(req("PATCH", { title: "自分の題" }), ctx(id));
+  await retryStaleOrganize(new Date());
+  expect((await row(id)).title).toBe("自分の題");
+  await PATCH(req("PATCH", { release: ["title"] }), ctx(id));
+  await scheduled.at(-1)!();
+  expect((await row(id)).title).toBe("AIの題");
+});
