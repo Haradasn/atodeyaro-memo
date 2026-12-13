@@ -19,6 +19,8 @@ const MAX_POLLS = 10; // per pending episode
 
 type Undo = { memo: MemoDTO; message: string; hint?: string };
 
+const CHECK_MS = 250; // how long a completed row stays to finish drawing its check
+
 const HINT_KEY = "atodeyaro:hint:history:v1";
 const HINT_TIMES = 3;
 
@@ -84,6 +86,8 @@ export function HomeShell() {
   const [episode, setEpisode] = useState(0); // bumped when a memo is saved: a new pending episode, a fresh poll budget
   const [now, setNow] = useState(0); // when the list on screen was fetched (pins are judged against it)
   const [leaving, setLeaving] = useState(false); // a logout is in progress
+  // Memos just completed from the circle: already queued, but kept on screen while the check is drawn.
+  const [fading, setFading] = useState<MemoDTO[]>([]);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const undoTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -342,6 +346,13 @@ export function HomeShell() {
     undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
   }
 
+  function complete(memo: MemoDTO) {
+    leave(memo, "done"); // queued at once; only the removal is delayed
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    setFading((cur) => [...cur.filter((m) => m.id !== memo.id), memo]);
+    setTimeout(() => setFading((cur) => cur.filter((m) => m.id !== memo.id)), CHECK_MS);
+  }
+
   function undoLast() {
     if (!undo) return;
     const { memo } = undo;
@@ -367,8 +378,13 @@ export function HomeShell() {
   const merged = base ? [...base, ...adds.filter((a) => !base.some((b) => b.id === a.id))] : adds;
   const known = merged.map((m) => edits.find((e) => e.id === m.id) ?? m).sort(bySortKey);
   const shown = base || known.length > 0 || ops.some((o) => o.kind === "create") ? applyPending(known, ops) : null;
-  const top = view === "priority" ? (shown?.slice(0, 3) ?? []) : [];
-  const rest = view === "priority" ? (shown?.slice(3) ?? []) : [];
+  // What is drawn: the list plus rows that are still finishing their completion animation (same place as before).
+  const drawn =
+    shown && fading.length > 0
+      ? [...shown, ...fading.filter((f) => !shown.some((m) => m.id === f.id))].sort(bySortKey)
+      : shown;
+  const top = view === "priority" ? (drawn?.slice(0, 3) ?? []) : [];
+  const rest = view === "priority" ? (drawn?.slice(3) ?? []) : [];
   const waiting = shown?.some((m) => m.organizeStatus === "pending" && !m.id.startsWith(PENDING_PREFIX)) ?? false;
 
   // While the server is still organizing something, ask for the list again (the same GET/merge path as everything
@@ -414,6 +430,8 @@ export function HomeShell() {
         memo={m}
         rank={rank}
         onDone={(x) => leave(x, "done")}
+        onComplete={complete}
+        completing={fading.some((f) => f.id === m.id) && !shown?.some((s) => s.id === m.id)}
         onDrop={(x) => leave(x, "dropped")}
         onOpen={openMemo}
         now={now}
@@ -422,7 +440,7 @@ export function HomeShell() {
   );
   const groups = categoryOrder.map((name) => ({
     name,
-    items: (shown ?? []).filter((m) => (categoryOrder.find((c) => c === m.category) ?? copy.fallbackCategory) === name),
+    items: (drawn ?? []).filter((m) => (categoryOrder.find((c) => c === m.category) ?? copy.fallbackCategory) === name),
   }));
 
   return (

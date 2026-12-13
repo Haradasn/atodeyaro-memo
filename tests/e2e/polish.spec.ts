@@ -38,7 +38,7 @@ test("空の状態は2行（いまは何もない／思いついたら下にど�
   await expect(page.getByText("思いついたら下にどうぞ")).toBeVisible();
 });
 
-test("やらない：シートのボタンと、スワイプ後のトースト", async ({ page }) => {
+test("やらない：シートのボタンと、取り下げ後のトースト", async ({ page }) => {
   await addMemo(page, "取り下げる");
   await page.goto("/");
   await page.locator("[data-memo-row]", { hasText: "取り下げる" }).locator(".row-main").click();
@@ -82,19 +82,35 @@ test("localStorage が使えなくても完了できる", async ({ page }) => {
   await expect(page.getByRole("button", { name: "元に戻す" })).toBeVisible();
 });
 
-test("完了の丸は塗られてチェックが描かれ、動きを減らす設定では描かれずにすぐ消える", async ({ page }) => {
+test("完了の丸は塗られてチェックが上に描かれ、完了はすぐ送信待ちに入る", async ({ page }) => {
   await addMemo(page, "動き");
   await page.goto("/");
   const row = page.locator("[data-memo-row]", { hasText: "動き" });
   await row.getByRole("button", { name: "完了" }).click();
   await expect(row.locator(".row-circle-done")).toHaveCount(1);
+  // the row is still drawn while the check animates, but the undo toast (and so the queued op) is already there
+  await expect(page.getByRole("button", { name: "元に戻す" })).toBeVisible();
+  // the check sits above the green fill (pointer-events is switched on only so the hit test can see it)
+  const top = await row.locator(".row-circle").evaluate((btn) => {
+    const svg = btn.querySelector(".row-check") as SVGElement;
+    svg.style.pointerEvents = "auto";
+    const r = btn.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return hit?.closest(".row-check") !== null;
+  });
+  expect(top).toBe(true);
   await expect(page.getByText("動き")).toHaveCount(0);
+});
 
+test("動きを減らす設定では丸は塗られず、すぐ消える", async ({ page }) => {
+  await addMemo(page, "静か");
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.getByRole("button", { name: "元に戻す" }).click();
-  await expect(page.getByText("動き")).toBeVisible();
+  await page.goto("/");
+  const row = page.locator("[data-memo-row]", { hasText: "静か" });
   await row.getByRole("button", { name: "完了" }).click();
-  await expect(page.getByText("動き")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "元に戻す" })).toBeVisible();
+  await expect(page.locator(".row-circle-done")).toHaveCount(0);
+  await expect(page.getByText("静か")).toHaveCount(0, { timeout: 100 });
 });
 
 test("ダークでも派生トークンが効く（背景・文字・--text-sub が変わる）", async ({ page }) => {
@@ -109,10 +125,16 @@ test("ダークでも派生トークンが効く（背景・文字・--text-sub 
     const s = getComputedStyle(sub);
     return { bg: getComputedStyle(document.body).backgroundColor, sub: s.color, surface: s.backgroundColor, line: cs.getPropertyValue("--line").trim() };
   });
+  // --bg #141917, --text #e6ebe7: surface = 6% text, text-sub = 70% text, line = 15% text (alpha)
   expect(vals.bg).toBe("rgb(20, 25, 23)");
-  expect(vals.sub).not.toBe("");
-  expect(vals.surface).not.toBe("rgba(0, 0, 0, 0)");
-  expect(vals.line).not.toBe("");
+  const rgb = (c: string) => {
+    const n = c.match(/[\d.]+/g)!.map(Number).slice(0, 3);
+    return c.startsWith("color(") ? n.map((v) => v * 255) : n; // Chromium reports color-mix as color(srgb 0..1)
+  };
+  const near = (got: string, want: number[]) => rgb(got).forEach((v, i) => expect(Math.abs(v - want[i])).toBeLessThan(1.5));
+  near(vals.surface, [33, 38, 35]);
+  near(vals.sub, [167, 172, 169]);
+  expect(vals.line).toMatch(/^color-mix/);
 });
 
 test("manifest：名前・maskable、title", async ({ page }) => {

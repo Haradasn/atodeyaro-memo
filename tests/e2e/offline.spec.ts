@@ -368,7 +368,6 @@ test.describe("ログアウト", () => {
     await expect(page.getByText("401になる")).toBeVisible();
     await goOffline(page);
     await page.getByRole("button", { name: "完了" }).click();
-    await expect(page.getByText("401になる")).toHaveCount(0); // the completion animation (~220ms) ends with the op queued
     await page.unroute("**/api/**");
     await page.route("**/api/**", (route) => route.fulfill({ status: 401, body: "{}" }));
     await page.evaluate(() => window.dispatchEvent(new Event("online")));

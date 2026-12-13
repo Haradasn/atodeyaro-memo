@@ -9,7 +9,8 @@
   /* Derived from --text and --bg, so they follow the dark blocks below. */
   --surface: color-mix(in srgb, var(--text) 6%, var(--bg));
   --line: color-mix(in srgb, var(--text) 15%, transparent);
-  --text-sub: color-mix(in srgb, var(--text) 65%, var(--bg));
+  --text-sub: color-mix(in srgb, var(--text) 70%, var(--bg));
+  --surface-press: color-mix(in srgb, var(--text) 12%, var(--bg));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -317,13 +318,14 @@ button {
   width: 22px;
   height: 22px;
   color: var(--bg);
+  z-index: 1;
   pointer-events: none;
 }
 
 .row-check path {
   stroke-dasharray: 20;
   stroke-dashoffset: 20;
-  animation: check-draw 0.2s ease-out 0.05s forwards;
+  animation: check-draw 0.18s ease-out 0.03s forwards;
 }
 
 @keyframes check-draw {
@@ -470,11 +472,16 @@ button {
 }
 
 .menu-btn:active,
-.menu-item:active,
-.dialog-btn:active,
-.sheet-btn:active,
-.sheet-chip:active {
+.dialog-btn:active {
   background: var(--surface);
+}
+
+/* Controls that rest on --surface need a deeper tint to show the press. */
+.menu-item:active,
+.sheet-btn:active,
+.sheet-chip:active,
+.view-switch button:active {
+  background: var(--surface-press);
 }
 
 .menu-btn {
@@ -572,9 +579,14 @@ button {
   opacity: 0.4;
 }
 
-.dialog-btn-danger {
+.dialog-btn-danger,
+.dialog-btn-danger:active {
   background: var(--text);
   color: var(--bg);
+}
+
+.dialog-btn-danger:active {
+  opacity: 0.85;
 }
 
 /* Memo detail sheet */
@@ -637,7 +649,7 @@ button {
   width: 40px;
   height: 5px;
   border-radius: 3px;
-  background: var(--text-sub);
+  background: var(--line);
 }
 
 .sheet-body {
@@ -775,8 +787,11 @@ button {
   border-top: 1px solid var(--line);
 }
 
-.sheet-btn-primary {
+.sheet-actions .sheet-btn {
   min-height: 52px;
+}
+
+.sheet-btn-primary {
   border-color: var(--action);
   background: var(--action);
   color: var(--bg);
