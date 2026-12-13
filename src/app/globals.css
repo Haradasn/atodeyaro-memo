@@ -93,7 +93,7 @@ button {
   margin: 8px 0;
   font-size: 13px;
   font-weight: 600;
-  color: var(--ai);
+  opacity: 0.7;
 }
 
 .home-empty {
@@ -189,14 +189,14 @@ button {
 
 .row-hint-drop {
   justify-content: flex-end;
-  color: var(--deadline);
+  opacity: 0.7;
 }
 
 .composer {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: var(--kb-lift, 0px);
   display: flex;
   gap: 8px;
   padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
@@ -235,14 +235,14 @@ button {
 .composer-error {
   flex-basis: 100%;
   margin: 0;
-  color: var(--deadline);
+  opacity: 0.8;
 }
 
 .toasts {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: calc(env(safe-area-inset-bottom) + 76px);
+  bottom: calc(var(--kb-lift, 0px) + env(safe-area-inset-bottom) + 76px);
   display: grid;
   justify-items: center;
   gap: 8px;

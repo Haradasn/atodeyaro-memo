@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
 
@@ -12,24 +12,9 @@ type Props = {
 export function Composer({ onSaved, onUnauthorized }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [lift, setLift] = useState(0);
   const [failed, setFailed] = useState(false);
   // One key per attempt at one text: a retry of the same text is deduplicated server-side.
   const attempt = useRef<{ text: string; key: string } | null>(null);
-
-  // Keep the bar above the on-screen keyboard.
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const update = () => setLift(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
-    update();
-    vv.addEventListener("resize", update);
-    vv.addEventListener("scroll", update);
-    return () => {
-      vv.removeEventListener("resize", update);
-      vv.removeEventListener("scroll", update);
-    };
-  }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -58,7 +43,7 @@ export function Composer({ onSaved, onUnauthorized }: Props) {
   }
 
   return (
-    <form className="composer" style={{ bottom: lift }} onSubmit={submit}>
+    <form className="composer" onSubmit={submit}>
       <input
         className="composer-input"
         type="text"

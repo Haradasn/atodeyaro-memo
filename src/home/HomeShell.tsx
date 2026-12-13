@@ -9,6 +9,7 @@ import { UndoToast } from "./UndoToast";
 
 const UNDO_MS = 5000;
 const SAVED_MS = 1500;
+const NOTICE_MS = 4000;
 
 type Undo = { memo: MemoDTO; message: string; settled: Promise<boolean> };
 
@@ -42,14 +43,42 @@ export function HomeShell() {
   const [saved, setSaved] = useState(false);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [lift, setLift] = useState(0);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const undoTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
 
+  const showNotice = useCallback((text: string) => {
+    setNotice(text);
+    clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS);
+  }, []);
+
+  // Keep the composer and toasts above the on-screen keyboard.
   useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const update = () => setLift(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  // Load the list; on failure leave it unloaded (never claim "empty") and retry when back online / visible.
+  const loaded = memos !== null;
+  useEffect(() => {
+    if (loaded) return;
     let cancelled = false;
-    (async () => {
+    let inFlight = false;
+    async function load() {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const res = await fetch("/api/memos");
         if (res.status === 401) return toLogin();
@@ -57,18 +86,32 @@ export function HomeShell() {
         const { memos } = (await res.json()) as { memos: MemoDTO[] };
         if (!cancelled) setMemos(memos);
       } catch {
-        if (!cancelled) {
-          setMemos([]);
-          setNotice(copy.actionFailed);
-        }
+        if (!cancelled) showNotice(copy.actionFailed);
+      } finally {
+        inFlight = false;
       }
-    })();
+    }
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    void load();
+    window.addEventListener("online", load);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      window.removeEventListener("online", load);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [loaded, toLogin, showNotice]);
+
+  useEffect(
+    () => () => {
       clearTimeout(undoTimer.current);
       clearTimeout(savedTimer.current);
-    };
-  }, [toLogin]);
+      clearTimeout(noticeTimer.current);
+    },
+    [],
+  );
 
   const onSaved = useCallback((memo: MemoDTO) => {
     setMemos((cur) => (cur && cur.some((m) => m.id === memo.id) ? cur : [...(cur ?? []), memo].sort(bySortKey)));
@@ -100,7 +143,7 @@ export function HomeShell() {
   function restore(memo: MemoDTO) {
     setMemos((cur) => (cur && !cur.some((m) => m.id === memo.id) ? [...cur, memo].sort(bySortKey) : cur));
     setUndo(null);
-    setNotice(copy.actionFailed);
+    showNotice(copy.actionFailed);
   }
 
   async function undoLast() {
@@ -115,14 +158,14 @@ export function HomeShell() {
       if (res.ok) return;
     } catch {}
     setMemos((cur) => cur && cur.filter((m) => m.id !== memo.id));
-    setNotice(copy.actionFailed);
+    showNotice(copy.actionFailed);
   }
 
   const top = memos?.slice(0, 3) ?? [];
   const rest = memos?.slice(3) ?? [];
 
   return (
-    <main className="home">
+    <main className="home" style={{ "--kb-lift": `${lift}px` } as React.CSSProperties}>
       <header className="home-head">
         <span className="home-date">{today}</span>
         {memos && memos.length > 0 && <span className="meta">{copy.remaining(memos.length)}</span>}

@@ -116,3 +116,19 @@ test("ホームにスピナー（role=progressbar）が一度も出ない", asyn
   expect(await page.evaluate(() => (window as unknown as { __seen: boolean }).__seen)).toBe(false);
   await expect(page.locator('[role="progressbar"]')).toHaveCount(0);
 });
+
+test("最初の読み込みに失敗しても『いまは何もない』は出ず、通知は消え、復帰すると読み込む", async ({ page }) => {
+  await addMemo(page, "復帰後に出る");
+  let fail = true;
+  await page.route("**/api/memos", (route) =>
+    fail && route.request().method() === "GET" ? route.fulfill({ status: 500, body: "{}" }) : route.continue(),
+  );
+  await page.goto("/");
+  await expect(page.getByRole("alert").filter({ hasText: "うまくいかなかった" })).toBeVisible();
+  await expect(page.getByText("いまは何もない")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0, { timeout: 7000 });
+  await expect(page.getByText("いまは何もない")).toHaveCount(0);
+  fail = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByText("復帰後に出る")).toBeVisible();
+});
