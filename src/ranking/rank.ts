@@ -42,6 +42,7 @@ function effortPhrase(min: number): string {
   if (min < 60) return reasonCopy.effortMinutes(min);
   if (min < 1440) {
     const h = Math.round((min / 60) * 2) / 2;
+    if (h >= 24) return reasonCopy.effortDays(1);
     return reasonCopy.effortHours(Number.isInteger(h) ? String(h) : h.toFixed(1));
   }
   return reasonCopy.effortDays(Math.round(min / 1440));
@@ -60,32 +61,35 @@ export function reasonFor(m: Rankable, now: Date): string {
   return m.effortMinutes === null ? main : [main, effortPhrase(m.effortMinutes)].join(reasonCopy.join);
 }
 
+const SHIFT = 2000;
+
 /**
- * sortKey for `m` so it lands at its compareBase position among the unpinned memos,
- * between its actual neighbours in the full list (pinned memos never move).
- * `list` is the full open list in display order. If both neighbours share a key the
- * result equals that key (no re-spacing); ordering then falls back to createdAt, id.
+ * Where `m` goes among the open memos (`rest` = open list in display order, without `m`):
+ * before the first unpinned memo that compareBase puts after it, else after the last unpinned one.
+ * The key lies strictly between the two ACTUAL neighbours' keys. Manual positions (expired pins)
+ * make the list not compareBase-sorted, and equal neighbour keys leave no room; in that case the
+ * neighbour and everything after it (`shiftIds`) must move up by `SHIFT` first (a uniform shift keeps their order).
  */
-export function insertKey(list: Rankable[], m: Rankable, now: Date): number {
-  const rest = list.filter((x) => x.id !== m.id);
-  const nextIdx = rest.findIndex((x) => !isPinned(x, now) && compareBase(m, x, now) < 0);
-  let prevIdx: number;
-  let after: number;
-  if (nextIdx >= 0) {
-    after = nextIdx;
-    prevIdx = nextIdx - 1;
-  } else {
-    let lastUnpinned = -1;
+export function placeInList(rest: Rankable[], m: Rankable, now: Date): { key: number; shiftIds: string[] } {
+  let nextIdx = rest.findIndex((x) => !isPinned(x, now) && compareBase(m, x, now) < 0);
+  if (nextIdx < 0) {
+    let last = -1;
     rest.forEach((x, i) => {
-      if (!isPinned(x, now)) lastUnpinned = i;
+      if (!isPinned(x, now)) last = i;
     });
-    prevIdx = lastUnpinned >= 0 ? lastUnpinned : rest.length - 1;
-    after = prevIdx + 1;
+    nextIdx = last + 1;
   }
-  const prev = prevIdx >= 0 ? rest[prevIdx].sortKey : null;
-  const next = after < rest.length ? rest[after].sortKey : null;
-  return keyBetween(prev, next);
+  const prev = nextIdx > 0 ? rest[nextIdx - 1].sortKey : null;
+  const next = nextIdx < rest.length ? rest[nextIdx].sortKey : null;
+  const key = keyBetween(prev, next);
+  if (prev !== null && next !== null && !(prev < key && key < next)) {
+    const shiftIds = rest.slice(nextIdx).map((x) => x.id);
+    return { key: keyBetween(prev, next + SHIFT), shiftIds };
+  }
+  return { key, shiftIds: [] };
 }
+
+export { SHIFT };
 
 /** Moves a memo one place up/down in the open list, pins it for 7 days, records rank_adjusted. */
 export async function moveMemo(db: Db, id: string, dir: "up" | "down", now: Date): Promise<MemoDTO | null> {

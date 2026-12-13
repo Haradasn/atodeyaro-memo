@@ -3,7 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { createTestDb, type Db } from "@/db/client";
 import { events, memos } from "@/db/schema";
 import { createMemo, listOpenMemos } from "@/memos/repo";
-import { compareBase, insertKey, isPinned, moveMemo, reasonFor, type Rankable } from "@/ranking/rank";
+import { compareBase, isPinned, placeInList, moveMemo, reasonFor, type Rankable } from "@/ranking/rank";
 
 const now = new Date("2026-12-13T03:00:00Z"); // 12:00 Tokyo
 const tokyo = (d: string, hm = "23:59") => new Date(`${d}T${hm}:00+09:00`);
@@ -39,6 +39,12 @@ test("reasonFor: 作業量なしは作業の部分を省く、メモ日数", () 
   expect(reasonFor(r("a", { createdAt: tokyo("2026-12-13", "00:30") }), now)).toBe("今日メモした");
 });
 
+test("reasonFor: 23.75時間以上は丸めて24時間にならず日表記", () => {
+  const e = (n: number) => reasonFor(r("a", { effortMinutes: n, createdAt: now }), now);
+  expect(e(1439)).toBe("今日メモした・作業1日");
+  expect(e(1410)).toBe("今日メモした・作業23.5時間");
+});
+
 test("reasonFor: 作業量の単位と丸め", () => {
   const e = (n: number) => reasonFor(r("a", { effortMinutes: n, createdAt: now }), now);
   expect(e(30)).toBe("今日メモした・作業30分");
@@ -62,7 +68,7 @@ test("isPinned: 7日後（期限切れ）は false", () => {
   expect(isPinned(r("b"), now)).toBe(false);
 });
 
-test("insertKey: ピンは動かさず、unpinned の位置に隣の間の key を返す", () => {
+test("placeInList: ピンは動かさず、unpinned の位置に隣の間の key を返す", () => {
   const pin = new Date(now.getTime() + 86_400_000);
   const list = [
     r("a", { deadline: tokyo("2026-12-14"), sortKey: 1000 }),
@@ -70,18 +76,21 @@ test("insertKey: ピンは動かさず、unpinned の位置に隣の間の key �
     r("b", { deadline: tokyo("2026-12-20"), sortKey: 3000 }),
   ];
   // 12-16 は a の後、b の前。b の直前（実際の隣）は p なので 2000..3000 の間
-  const k = insertKey(list, r("new", { deadline: tokyo("2026-12-16") }), now);
+  const k = placeInList(list, r("new", { deadline: tokyo("2026-12-16") }), now).key;
   expect(k).toBeGreaterThan(2000);
   expect(k).toBeLessThan(3000);
   // 先頭に入る
-  expect(insertKey(list, r("new", { deadline: tokyo("2026-12-12") }), now)).toBeLessThan(1000);
+  expect(placeInList(list, r("new", { deadline: tokyo("2026-12-12") }), now).key).toBeLessThan(1000);
   // 最後（締め切りなし）は末尾
-  expect(insertKey(list, r("new"), now)).toBeGreaterThan(3000);
+  expect(placeInList(list, r("new"), now).key).toBeGreaterThan(3000);
 });
 
-test("insertKey: 隣のキーが同じ場合はそのキーを返す（再配置はしない）", () => {
+test("placeInList: 隣のキーが同じ場合は隣以降をずらして間に入る", () => {
   const list = [r("a", { deadline: tokyo("2026-12-14"), sortKey: 1000 }), r("b", { deadline: tokyo("2026-12-20"), sortKey: 1000 })];
-  expect(insertKey(list, r("new", { deadline: tokyo("2026-12-16") }), now)).toBe(1000);
+  const { key, shiftIds } = placeInList(list, r("new", { deadline: tokyo("2026-12-16") }), now);
+  expect(shiftIds).toEqual(["b"]);
+  expect(key).toBeGreaterThan(1000);
+  expect(key).toBeLessThan(1000 + 2000);
 });
 
 let db: Db;

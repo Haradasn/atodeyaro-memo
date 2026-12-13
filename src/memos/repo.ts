@@ -37,7 +37,7 @@ function toDTO(m: Memo, now: Date = new Date()): MemoDTO {
     deadline: m.deadline?.toISOString() ?? null,
     effortMinutes: m.effortMinutes,
     pinnedUntil: m.pinnedUntil?.toISOString() ?? null,
-    priorityReason: m.priorityReason === null ? null : reasonFor(m, now),
+    priorityReason: m.organizeStatus === "pending" ? null : reasonFor(m, now),
     organizeStatus: m.organizeStatus,
     ambiguousTerms: m.ambiguousTerms,
     clarifyQuestion: m.clarifyQuestion,
