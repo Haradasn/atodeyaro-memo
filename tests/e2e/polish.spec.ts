@@ -150,6 +150,24 @@ test("丸をタップした直後の左スワイプは無視され、状態の�
   expect(sent).toEqual(['{"status":"done"}']);
 });
 
+test("丸タップ → すぐ元に戻す → すぐもう一度タップ：完了・戻す・完了の順に送られ、最後は完了", async ({ page }) => {
+  await addMemo(page, "往復");
+  const sent: string[] = [];
+  await page.route("**/api/memos/*", (route) => {
+    if (route.request().method() === "PATCH") sent.push(route.request().postData() ?? "");
+    return route.continue();
+  });
+  await page.goto("/");
+  const row = page.locator("[data-memo-row]", { hasText: "往復" });
+  await row.getByRole("button", { name: "完了" }).click();
+  await page.getByRole("button", { name: "元に戻す" }).click();
+  await row.getByRole("button", { name: "完了" }).click();
+  await expect(page.getByText("往復")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "完了" })).toBeVisible();
+  await expect.poll(() => sent.length).toBe(3);
+  expect(sent).toEqual(['{"status":"done"}', '{"status":"open"}', '{"status":"done"}']);
+});
+
 test("ダークでも派生トークンが効く（背景・文字・--text-sub が変わる）", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/");

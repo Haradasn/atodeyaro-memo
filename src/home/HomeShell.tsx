@@ -100,7 +100,7 @@ export function HomeShell() {
   const sync = useRef<() => void>(() => {});
   const leavingRef = useRef(false);
   const fadingIds = useRef(new Set<string>()); // completed from the circle, still drawn for a moment: no second status
-  const fadeTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  const fadeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
 
@@ -274,7 +274,7 @@ export function HomeShell() {
       clearTimeout(undoTimer.current);
       clearTimeout(savedTimer.current);
       clearTimeout(noticeTimer.current);
-      fadeTimers.current.forEach(clearTimeout);
+      fadeTimers.current.forEach((t) => clearTimeout(t));
     },
     [],
   );
@@ -356,16 +356,21 @@ export function HomeShell() {
     fadingIds.current.add(memo.id);
     setFading((cur) => [...cur.filter((m) => m.id !== memo.id), memo]);
     const timer = setTimeout(() => {
-      fadeTimers.current.delete(timer);
+      fadeTimers.current.delete(memo.id);
       fadingIds.current.delete(memo.id);
       setFading((cur) => cur.filter((m) => m.id !== memo.id));
     }, CHECK_MS);
-    fadeTimers.current.add(timer);
+    fadeTimers.current.set(memo.id, timer);
   }
 
   function undoLast() {
     if (!undo) return;
     const { memo } = undo;
+    // The row is back for good: it may be completed again, so end its fade now.
+    clearTimeout(fadeTimers.current.get(memo.id));
+    fadeTimers.current.delete(memo.id);
+    fadingIds.current.delete(memo.id);
+    setFading((cur) => cur.filter((m) => m.id !== memo.id));
     clearTimeout(undoTimer.current);
     setUndo(null);
     if (memo.id.startsWith(PENDING_PREFIX)) {
