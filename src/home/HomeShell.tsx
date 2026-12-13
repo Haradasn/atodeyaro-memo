@@ -1,18 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { copy } from "@/copy/ja";
+import { categoryOrder, copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
-import { readCachedList, writeCachedList } from "./cache";
+import { readCachedList, readView, writeCachedList, writeView, type View } from "./cache";
 import { Composer } from "./Composer";
 import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
+import { MemoSheet } from "./MemoSheet";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
 import { UndoToast } from "./UndoToast";
 
 const UNDO_MS = 5000;
 const SAVED_MS = 1500;
 const NOTICE_MS = 4000;
+const POLL_MS = 3000;
+const MAX_POLLS = 10; // per pending episode
 
 type Undo = { memo: MemoDTO; message: string };
 
@@ -52,11 +55,19 @@ export function HomeShell() {
   // Memos this session created or restored that a server list might not show yet (a GET started before them
   // must not make them vanish). Cleared by the first list fetched after the last such change.
   const [adds, setAdds] = useState<MemoDTO[]>([]);
+  // Memos the user just edited or moved (the server's answer). They win over `base` until a list fetched after
+  // the edit arrives, so a GET that started earlier cannot show the old values again.
+  const [edits, setEdits] = useState<MemoDTO[]>([]);
+  const [openId, setOpenId] = useState<string | null>(null); // the memo whose detail sheet is open
   const [ops, setOps] = useState<OutboxOp[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lift, setLift] = useState(0);
+  const [view, setView] = useState<View>("priority");
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [episode, setEpisode] = useState(0); // bumped when a memo is saved: a new pending episode, a fresh poll budget
+  const [now, setNow] = useState(0); // when the list on screen was fetched (pins are judged against it)
   const [leaving, setLeaving] = useState(false); // a logout is in progress
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const undoTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -68,6 +79,7 @@ export function HomeShell() {
   const realIds = useRef(new Map<string, string>()); // idempotencyKey -> server id, for creates already sent
   const cancelledCreates = useRef(new Map<string, "done" | "dropped">()); // creates cancelled while their POST was in flight
   const sync = useRef<() => void>(() => {});
+  const leavingRef = useRef(false);
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
 
@@ -101,6 +113,8 @@ export function HomeShell() {
       setBase((cur) => cur ?? cached);
     }
     setOps(pending());
+    setView(readView());
+    setNow(Date.now());
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
@@ -154,11 +168,13 @@ export function HomeShell() {
             again = true; // the flush in progress does not know about it yet
           } else {
             generation.current++;
+            setEpisode((e) => e + 1);
             setAdds((cur) => withMemo(cur, memo));
           }
         } else if (op.status !== "open") {
           setBase((cur) => cur && cur.filter((m) => m.id !== op.id));
           setAdds((cur) => cur.filter((m) => m.id !== op.id));
+          setEdits((cur) => cur.filter((m) => m.id !== op.id));
         }
         setOps(pending());
         return true;
@@ -195,7 +211,11 @@ export function HomeShell() {
             noticed = false;
             clearTimeout(retry);
             setBase(memos);
-            if (startedAt === generation.current) setAdds([]);
+            setNow(Date.now());
+            if (startedAt === generation.current) {
+              setAdds([]);
+              setEdits([]);
+            }
             writeCachedList(memos);
           } catch {
             // Offline with a device copy is normal; only complain when there is nothing to show.
@@ -246,6 +266,7 @@ export function HomeShell() {
   const onSaved = useCallback(
     (memo: MemoDTO) => {
       generation.current++;
+      setEpisode((e) => e + 1);
       setAdds((cur) => withMemo(cur, memo));
       flash(copy.saved);
       if (!gotServerList.current) sync.current(); // no real list yet: keep trying for one
@@ -265,6 +286,18 @@ export function HomeShell() {
     },
     [flash],
   );
+
+  const onUpdated = useCallback((memo: MemoDTO) => {
+    generation.current++;
+    setEdits((cur) => [...cur.filter((m) => m.id !== memo.id), memo]);
+    // keep the device copy in step too (the same replacement, so an offline start shows the edit)
+    setBase((cur) => {
+      if (!cur) return cur;
+      const next = cur.map((m) => (m.id === memo.id ? memo : m));
+      writeCachedList(next);
+      return next;
+    });
+  }, []);
 
   function leave(memo: MemoDTO, status: "done" | "dropped") {
     if (memo.id.startsWith(PENDING_PREFIX)) {
@@ -312,10 +345,66 @@ export function HomeShell() {
   }
 
   // Before any server/device list arrives, show only what was written on this device (never an "empty" claim).
-  const known = base ? [...base, ...adds.filter((a) => !base.some((b) => b.id === a.id))].sort(bySortKey) : adds;
+  const merged = base ? [...base, ...adds.filter((a) => !base.some((b) => b.id === a.id))] : adds;
+  const known = merged.map((m) => edits.find((e) => e.id === m.id) ?? m).sort(bySortKey);
   const shown = base || known.length > 0 || ops.some((o) => o.kind === "create") ? applyPending(known, ops) : null;
-  const top = shown?.slice(0, 3) ?? [];
-  const rest = shown?.slice(3) ?? [];
+  const top = view === "priority" ? (shown?.slice(0, 3) ?? []) : [];
+  const rest = view === "priority" ? (shown?.slice(3) ?? []) : [];
+  const waiting = shown?.some((m) => m.organizeStatus === "pending" && !m.id.startsWith(PENDING_PREFIX)) ?? false;
+
+  // While the server is still organizing something, ask for the list again (the same GET/merge path as everything
+  // else). Paused while offline or in the background; gives up after MAX_POLLS so a stuck memo cannot poll forever.
+  useEffect(() => {
+    leavingRef.current = leaving;
+  }, [leaving]);
+
+  useEffect(() => {
+    if (!waiting) return;
+    let polls = 0; // the budget belongs to this pending episode (it ends when nothing is pending or a memo is saved)
+    const id = setInterval(() => {
+      if (document.hidden || !navigator.onLine || leavingRef.current) return;
+      sync.current();
+      if (++polls >= MAX_POLLS) clearInterval(id);
+    }, POLL_MS);
+    return () => clearInterval(id);
+  }, [waiting, episode]);
+
+  function chooseView(next: View) {
+    setView(next);
+    writeView(next);
+  }
+
+  function toggleGroup(name: string) {
+    setCollapsed((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(name)) next.add(name);
+      return next;
+    });
+  }
+
+  // A memo that was only written on this device (not on the server yet) has nothing to edit: its row does not open.
+  const openMemo = (m: MemoDTO) => {
+    if (m.id.startsWith(PENDING_PREFIX)) flash(copy.notSentYet);
+    else setOpenId(m.id);
+  };
+  const openIndex = openId && shown ? shown.findIndex((m) => m.id === openId) : -1;
+  if (openId && shown && openIndex < 0) setOpenId(null); // it left the list (done elsewhere): nothing to show
+  const row = (m: MemoDTO, rank?: number) => (
+    <li key={m.id}>
+      <MemoRow
+        memo={m}
+        rank={rank}
+        onDone={(x) => leave(x, "done")}
+        onDrop={(x) => leave(x, "dropped")}
+        onOpen={openMemo}
+        now={now}
+      />
+    </li>
+  );
+  const groups = categoryOrder.map((name) => ({
+    name,
+    items: (shown ?? []).filter((m) => (categoryOrder.find((c) => c === m.category) ?? copy.fallbackCategory) === name),
+  }));
 
   return (
     <main className="home" style={{ "--kb-lift": `${lift}px` } as React.CSSProperties}>
@@ -327,30 +416,47 @@ export function HomeShell() {
 
       {base && shown && shown.length === 0 && <p className="home-empty">{copy.empty}</p>}
 
+      {shown && shown.length > 0 && (
+        <div className="view-switch" role="group" aria-label={copy.viewSwitch}>
+          <button type="button" aria-pressed={view === "priority"} onClick={() => chooseView("priority")}>
+            {copy.viewPriority}
+          </button>
+          <button type="button" aria-pressed={view === "category"} onClick={() => chooseView("category")}>
+            {copy.viewCategory}
+          </button>
+        </div>
+      )}
+
       {top.length > 0 && (
         <section aria-labelledby="today-top">
           <h2 id="today-top" className="home-top-title">
             {copy.todayTop}
           </h2>
-          <ul className="list">
-            {top.map((m, i) => (
-              <li key={m.id}>
-                <MemoRow memo={m} rank={i} onDone={(x) => leave(x, "done")} onDrop={(x) => leave(x, "dropped")} />
-              </li>
-            ))}
-          </ul>
+          <ul className="list">{top.map((m, i) => row(m, i))}</ul>
         </section>
       )}
 
-      {rest.length > 0 && (
-        <ul className="list list-rest">
-          {rest.map((m) => (
-            <li key={m.id}>
-              <MemoRow memo={m} onDone={(x) => leave(x, "done")} onDrop={(x) => leave(x, "dropped")} />
-            </li>
+      {rest.length > 0 && <ul className="list list-rest">{rest.map((m) => row(m))}</ul>}
+
+      {view === "category" &&
+        groups
+          .filter((g) => g.items.length > 0)
+          .map((g) => (
+            <section key={g.name} aria-label={g.name}>
+              <h2 className="home-top-title">
+                <button
+                  type="button"
+                  className="group-head"
+                  aria-expanded={!collapsed.has(g.name)}
+                  onClick={() => toggleGroup(g.name)}
+                >
+                  <span>{g.name}</span>
+                  <span className="meta">{copy.groupCount(g.items.length)}</span>
+                </button>
+              </h2>
+              {!collapsed.has(g.name) && <ul className="list">{g.items.map((m) => row(m))}</ul>}
+            </section>
           ))}
-        </ul>
-      )}
 
       <div className="toasts">
         {saved && (
@@ -365,6 +471,21 @@ export function HomeShell() {
           </div>
         )}
       </div>
+
+      {shown && openIndex >= 0 && (
+        <MemoSheet
+          key={shown[openIndex].id}
+          memo={shown[openIndex]}
+          canUp={openIndex > 0}
+          canDown={openIndex < shown.length - 1}
+          now={now}
+          onClose={() => setOpenId(null)}
+          onLeave={leave}
+          onUpdated={onUpdated}
+          onUnauthorized={toLogin}
+          onFailed={() => showNotice(copy.editFailed)}
+        />
+      )}
 
       <Composer onSaved={onSaved} onQueued={onQueued} onUnauthorized={toLogin} disabled={leaving} />
     </main>

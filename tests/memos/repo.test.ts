@@ -1,6 +1,8 @@
 import { beforeEach, expect, test } from "vitest";
 import { createTestDb, type Db } from "@/db/client";
-import { createMemo, listOpenMemos, setPlace, setStatus } from "@/memos/repo";
+import { asc, eq } from "drizzle-orm";
+import { events, memos } from "@/db/schema";
+import { createMemo, listOpenMemos, setPlace, setStatus, updateMemo } from "@/memos/repo";
 
 let db: Db;
 beforeEach(async () => {
@@ -45,4 +47,81 @@ test("sortKey が同じでも、作成の古い順 → id 順で安定して並�
     { id: "00000000-0000-4000-8000-00000000000c", rawText: "tie-1", source: "web", sortKey: 1000, createdAt: at("2026-12-13T00:00:01Z") },
   ]);
   expect((await listOpenMemos(db)).map((m) => m.rawText)).toEqual(["tie-1", "tie-2", "late"]);
+});
+
+test("新しい列の既定値", async () => {
+  const { memo } = await createMemo(db, { text: "a", source: "web" });
+  expect(memo.organizeStatus).toBe("pending");
+  expect(memo.ambiguousTerms).toEqual([]);
+  expect(memo.clarifyQuestion).toBeNull();
+  expect(memo.category).toBeNull();
+  expect(memo.deadline).toBeNull();
+  expect(memo.effortMinutes).toBeNull();
+  expect(memo.pinnedUntil).toBeNull();
+  expect(memo.priorityReason).toBeNull();
+});
+
+test("updateMemo: 直した項目が userEdited に重複なく入り、edited イベントが残る", async () => {
+  const { memo } = await createMemo(db, { text: "a", source: "web" });
+  const a = await updateMemo(db, memo.id, { title: "新しい題", category: "仕事" });
+  expect(a?.title).toBe("新しい題");
+  expect(a?.category).toBe("仕事");
+  await updateMemo(db, memo.id, { title: "もう一度" });
+  const [row] = await db.select().from(memos).where(eq(memos.id, memo.id));
+  expect([...row.userEdited].sort()).toEqual(["category", "title"]);
+  const evs = await db.select().from(events).where(eq(events.memoId, memo.id));
+  expect(evs.map((e) => e.kind)).toEqual(["edited", "edited"]);
+  expect(evs[0].payload).toMatchObject({ fields: ["title", "category"], rankAtEvent: 0 });
+});
+
+test("updateMemo: 締め切り・作業量の変更でピンを外し、タイトル・分類ではピンを残す", async () => {
+  const { memo } = await createMemo(db, { text: "a", source: "web" });
+  const until = new Date(Date.now() + 86400000);
+  await db.update(memos).set({ pinnedUntil: until }).where(eq(memos.id, memo.id));
+  const t = await updateMemo(db, memo.id, { title: "x", category: "y" });
+  expect(t?.pinnedUntil).toBe(until.toISOString());
+  const d = await updateMemo(db, memo.id, { deadline: "2026-12-20T00:00:00+09:00" });
+  expect(d?.pinnedUntil).toBeNull();
+  expect(d?.deadline).toBe("2026-12-19T15:00:00.000Z");
+  await db.update(memos).set({ pinnedUntil: until }).where(eq(memos.id, memo.id));
+  const e = await updateMemo(db, memo.id, { effortMinutes: 30 });
+  expect(e?.pinnedUntil).toBeNull();
+  expect(e?.effortMinutes).toBe(30);
+  const n = await updateMemo(db, memo.id, { deadline: null, effortMinutes: null });
+  expect(n?.deadline).toBeNull();
+  expect(n?.effortMinutes).toBeNull();
+});
+
+test("updateMemo: 存在しない id は null でイベントなし", async () => {
+  expect(await updateMemo(db, "00000000-0000-4000-8000-000000000000", { title: "x" })).toBeNull();
+  expect(await db.select().from(events)).toHaveLength(0);
+});
+
+test("setStatus: done で completed イベントが rankAtEvent 付きで1件", async () => {
+  await createMemo(db, { text: "a", source: "web" });
+  const b = await createMemo(db, { text: "b", source: "web" });
+  await createMemo(db, { text: "c", source: "web" });
+  await setStatus(db, b.memo.id, "done");
+  const evs = await db.select().from(events);
+  expect(evs).toHaveLength(1);
+  expect(evs[0].kind).toBe("completed");
+  expect(evs[0].memoId).toBe(b.memo.id);
+  expect(evs[0].payload).toEqual({ rankAtEvent: 1 });
+});
+
+test("setStatus: dropped / reopened のイベント。open でなかったメモの rankAtEvent は null", async () => {
+  const { memo } = await createMemo(db, { text: "a", source: "web" });
+  await setStatus(db, memo.id, "dropped");
+  await setStatus(db, memo.id, "open");
+  const evs = await db.select().from(events).orderBy(asc(events.createdAt), asc(events.id));
+  expect(evs.map((e) => e.kind).sort()).toEqual(["dropped", "reopened"]);
+  const reopened = evs.find((e) => e.kind === "reopened");
+  expect(reopened?.payload).toEqual({ rankAtEvent: null });
+  expect(evs.find((e) => e.kind === "dropped")?.payload).toEqual({ rankAtEvent: 0 });
+});
+
+test("setStatus: 状態が変わらないときはイベントを増やさない", async () => {
+  const { memo } = await createMemo(db, { text: "a", source: "web" });
+  await setStatus(db, memo.id, "open");
+  expect(await db.select().from(events)).toHaveLength(0);
 });

@@ -1,6 +1,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { memos, type Memo, type MemoStatus } from "@/db/schema";
+import { reasonFor } from "@/ranking/rank";
+import { events, memos, type EditableField, type EventKind, type Memo, type MemoStatus, type OrganizeStatus } from "@/db/schema";
 
 export type MemoDTO = {
   id: string;
@@ -11,9 +12,18 @@ export type MemoDTO = {
   place: string | null;
   createdAt: string;
   doneAt: string | null;
+  category: string | null;
+  deadline: string | null;
+  effortMinutes: number | null;
+  pinnedUntil: string | null;
+  priorityReason: string | null;
+  organizeStatus: OrganizeStatus;
+  ambiguousTerms: string[];
+  clarifyQuestion: string | null;
 };
 
-function toDTO(m: Memo): MemoDTO {
+/** Every memo the API returns goes through here: the stored reason was true when organized, so it is recomputed as of `now`. */
+function toDTO(m: Memo, now: Date = new Date()): MemoDTO {
   return {
     id: m.id,
     rawText: m.rawText,
@@ -23,6 +33,14 @@ function toDTO(m: Memo): MemoDTO {
     place: m.place,
     createdAt: m.createdAt.toISOString(),
     doneAt: m.doneAt?.toISOString() ?? null,
+    category: m.category,
+    deadline: m.deadline?.toISOString() ?? null,
+    effortMinutes: m.effortMinutes,
+    pinnedUntil: m.pinnedUntil?.toISOString() ?? null,
+    priorityReason: m.organizeStatus === "pending" ? null : reasonFor(m, now),
+    organizeStatus: m.organizeStatus,
+    ambiguousTerms: m.ambiguousTerms,
+    clarifyQuestion: m.clarifyQuestion,
   };
 }
 
@@ -56,16 +74,81 @@ export async function createMemo(
 
 export async function listOpenMemos(db: Db): Promise<MemoDTO[]> {
   const rows = await db.select().from(memos).where(eq(memos.status, "open")).orderBy(asc(memos.sortKey), asc(memos.createdAt), asc(memos.id));
-  return rows.map(toDTO);
+  const now = new Date();
+  return rows.map((m) => toDTO(m, now));
 }
 
+/**
+ * 0-based index of the memo among open memos in list order (sortKey, createdAt, id),
+ * or null when the memo isn't open. Counts only rows ordered strictly before it.
+ */
+async function rankAmongOpen(db: Db, memo: Memo): Promise<number | null> {
+  if (memo.status !== "open") return null;
+  const [r] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(memos)
+    .where(
+      sql`${memos.status} = 'open' and (${memos.sortKey}, ${memos.createdAt}, ${memos.id}) < (${memo.sortKey}, ${memo.createdAt}, ${memo.id})`,
+    );
+  return r.n;
+}
+
+async function recordEvent(db: Db, kind: EventKind, memoId: string, payload: Record<string, unknown>) {
+  await db.insert(events).values({ kind, memoId, payload });
+}
+
+const statusEvent: Record<MemoStatus, EventKind> = { done: "completed", dropped: "dropped", open: "reopened" };
+
 export async function setStatus(db: Db, id: string, status: MemoStatus): Promise<MemoDTO | null> {
+  const [before] = await db.select().from(memos).where(eq(memos.id, id));
+  if (!before) return null;
+  const rankAtEvent = await rankAmongOpen(db, before);
   const [row] = await db
     .update(memos)
     .set({ status, doneAt: status === "done" ? sql`now()` : null })
     .where(eq(memos.id, id))
     .returning();
-  return row ? toDTO(row) : null;
+  if (!row) return null;
+  if (before.status !== status) await recordEvent(db, statusEvent[status], id, { rankAtEvent });
+  return toDTO(row);
+}
+
+export type MemoEdit = {
+  title?: string;
+  category?: string | null;
+  deadline?: string | null;
+  effortMinutes?: number | null;
+  /** `false` unpins (the only value the API accepts). */
+  pinned?: false;
+};
+
+/**
+ * User edits. Names of the edited fields are added (uniquely) to userEdited in the same UPDATE;
+ * a deadline/effortMinutes change also drops the pin.
+ */
+export async function updateMemo(db: Db, id: string, patch: MemoEdit): Promise<MemoDTO | null> {
+  const fields = (["title", "category", "deadline", "effortMinutes"] as const).filter((f) => patch[f] !== undefined);
+  const [before] = await db.select().from(memos).where(eq(memos.id, id));
+  if (!before) return null;
+  if (fields.length === 0 && patch.pinned === undefined) return toDTO(before);
+  if (fields.length === 0) {
+    // unpin only: not an edit of the memo's content
+    const [row] = await db.update(memos).set({ pinnedUntil: null }).where(eq(memos.id, id)).returning();
+    return row ? toDTO(row) : null;
+  }
+  const rankAtEvent = await rankAmongOpen(db, before);
+  const set: Partial<typeof memos.$inferInsert> = {
+    userEdited: sql<EditableField[]>`(select coalesce(array_agg(distinct f), '{}') from unnest(${memos.userEdited} || ${sql.param(fields)}::text[]) as f)` as unknown as EditableField[],
+  };
+  if (patch.title !== undefined) set.title = patch.title;
+  if (patch.category !== undefined) set.category = patch.category;
+  if (patch.deadline !== undefined) set.deadline = patch.deadline === null ? null : new Date(patch.deadline);
+  if (patch.effortMinutes !== undefined) set.effortMinutes = patch.effortMinutes;
+  if (patch.deadline !== undefined || patch.effortMinutes !== undefined || patch.pinned === false) set.pinnedUntil = null;
+  const [row] = await db.update(memos).set(set).where(eq(memos.id, id)).returning();
+  if (!row) return null;
+  await recordEvent(db, "edited", id, { fields: fields as EditableField[], rankAtEvent });
+  return toDTO(row);
 }
 
 export async function setPlace(db: Db, id: string, place: string): Promise<MemoDTO | null> {

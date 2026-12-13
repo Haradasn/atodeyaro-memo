@@ -26,4 +26,53 @@ export const copy = {
   logoutConfirm: "ログアウトする",
   logoutCancel: "やめておく",
   remaining: (n: number) => `残り${n}`,
+  quoted: (t: string) => `「${t}」`,
+  fallbackCategory: "その他",
+  organizing: "整理中",
+  ambiguous: "あいまいな言葉がある",
+  pinned: "ピン留め中",
+  viewSwitch: "表示の切り替え",
+  viewPriority: "優先",
+  viewCategory: "分類",
+  groupCount: (n: number) => `${n}件`,
+  sheetLabel: "メモの詳細",
+  sheetTitle: "タイトル",
+  sheetOriginal: "元の発言",
+  sheetMemoAt: "メモした日時",
+  sheetPlace: "場所",
+  sheetReason: "この順位の理由",
+  moveUp: "上げる",
+  moveDown: "下げる",
+  deadline: "締め切り",
+  clearDeadline: "消す",
+  effort: "作業量",
+  category: "分類",
+  unpin: "ピンを外す",
+  notSentYet: "まだ送れてないから、送れたら開けるよ",
+  editFailed: "つながってからもう一度やってみて",
+};
+
+/** Effort choices of the detail sheet: label and minutes. */
+export const effortChoices = [
+  ["15分", 15],
+  ["30分", 30],
+  ["1時間", 60],
+  ["3時間", 180],
+  ["半日", 240],
+  ["1日", 480],
+] as const;
+
+/** Display order of the 分類 view; anything else (or none) is その他. */
+export const categoryOrder = ["仕事", "家", "趣味", "その他"] as const;
+
+export const reasonCopy = {
+  dueToday: "今日が締め切り",
+  overdue: (n: number) => `締め切りを${n}日過ぎてる`,
+  dueIn: (n: number) => `締め切りまで${n}日`,
+  memoToday: "今日メモした",
+  leftFor: (n: number) => `${n}日前から残ってる`,
+  effortMinutes: (n: number) => `作業${n}分`,
+  effortHours: (h: string) => `作業${h}時間`,
+  effortDays: (d: number) => `作業${d}日`,
+  join: "・",
 };

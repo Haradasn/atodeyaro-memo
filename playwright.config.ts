@@ -17,6 +17,7 @@ export default defineConfig({
       APP_PASSWORD: "e2e-password-e2e-password",
       SESSION_SECRET: "e2e-session-secret-e2e-session-secret",
       API_TOKEN: "e2e-token-e2e-token-e2e-token-e2e-token",
+      ORGANIZER: "fake",
     },
   },
 });

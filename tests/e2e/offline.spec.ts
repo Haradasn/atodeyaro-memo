@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { titleOf } from "./titles";
 
 // Offline is simulated by aborting /api/*; the service worker is production-only and not involved here.
 const goOffline = (page: Page) => page.route("**/api/**", (route) => route.abort());
@@ -93,14 +94,14 @@ test("オフラインでメモする → すぐ一覧に出て、復帰で一度
   await page.getByPlaceholder("メモする…").fill("電球を買う");
   await page.getByPlaceholder("メモする…").press("Enter");
   await expect(page.getByRole("status").filter({ hasText: "メモった" })).toBeVisible();
-  await expect(page.locator("[data-memo-title]")).toHaveText(["先にあるメモ", "電球を買う"]);
+  await expect(page.locator("[data-memo-title]")).toHaveText(["先にあるメモ", "電球を買う"].map(titleOf));
 
   await page.reload();
-  await expect(page.locator("[data-memo-title]")).toHaveText(["先にあるメモ", "電球を買う"]);
+  await expect(page.locator("[data-memo-title]")).toHaveText(["先にあるメモ", "電球を買う"].map(titleOf));
 
   await goOnline(page);
   await expect.poll(() => serverTitles(page)).toEqual(["先にあるメモ", "電球を買う"]);
-  await expect(page.locator("[data-memo-title]")).toHaveText(["先にあるメモ", "電球を買う"]);
+  await expect(page.locator("[data-memo-title]")).toHaveText(["先にあるメモ", "電球を買う"].map(titleOf));
 });
 
 test("オフラインで作ったメモを完了にすると、送られずに消える（元に戻すで復活）", async ({ page }) => {
@@ -128,7 +129,7 @@ test("最初の読み込みに失敗した状態でメモしても、偽の一�
   await expect(page.getByText("残り")).toHaveCount(0); // no count: the list is not loaded
 
   await goOnline(page);
-  await expect(page.locator("[data-memo-title]")).toHaveText(["サーバーにある", "手元のメモ"]);
+  await expect(page.locator("[data-memo-title]")).toHaveText(["サーバーにある", "手元のメモ"].map(titleOf));
   await expect(page.getByText("残り2")).toBeVisible();
 });
 
@@ -146,7 +147,7 @@ test("最初のGETが失敗してもPOSTが成功したメモを『完全な一�
   await expect(page.getByText("サーバーにある")).toHaveCount(0);
 
   fail = false; // no online/visibility event: the backoff retry alone must recover
-  await expect(page.locator("[data-memo-title]")).toHaveText(["サーバーにある", "いま書いた"], { timeout: 8000 });
+  await expect(page.locator("[data-memo-title]")).toHaveText(["サーバーにある", "いま書いた"].map(titleOf), { timeout: 8000 });
   await expect(page.getByText("残り2")).toBeVisible();
 });
 
@@ -165,7 +166,7 @@ test("応答待ちのGETが古くても、その間に保存したメモは消�
   await page.getByPlaceholder("メモする…").press("Enter");
   await expect(page.getByText("途中で書く")).toBeVisible();
   await page.waitForTimeout(2200);
-  await expect(page.locator("[data-memo-title]")).toHaveText(["もとからある", "途中で書く"]);
+  await expect(page.locator("[data-memo-title]")).toHaveText(["もとからある", "途中で書く"].map(titleOf));
 });
 
 test("送信中に完了にしても、メモは戻ってこない（二重表示もしない）", async ({ page }) => {

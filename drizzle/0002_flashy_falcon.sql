@@ -1,0 +1,1 @@
+ALTER TABLE "memos" ADD COLUMN "organize_started_at" timestamp with time zone;

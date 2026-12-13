@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { titleOf } from "./titles";
 
 async function login(page: Page) {
   const res = await page.request.post("/api/login", { data: { password: "e2e-password-e2e-password" } });
@@ -41,7 +42,9 @@ test("ログイン後、入力したメモが一覧の末尾に出て『メモ�
   await expect(page.getByRole("status").filter({ hasText: "メモった" })).toBeVisible();
   await expect(page.getByPlaceholder("メモする…")).toHaveValue("");
   const titles = await page.locator("[data-memo-title]").allTextContents();
-  expect(titles).toEqual(["先にあるメモ", "電球を買う"]);
+  expect(titles).toHaveLength(2);
+  expect(titles[0]).toMatch(titleOf("先にあるメモ"));
+  expect(titles[1]).toMatch(titleOf("電球を買う"));
   await expect(page.getByRole("status").filter({ hasText: "メモった" })).toHaveCount(0, { timeout: 4000 });
 });
 
@@ -50,7 +53,7 @@ test("3件あると上位3件が『今日の3つ』に番号付きで並ぶ", as
   await page.goto("/");
   const top = page.getByRole("region", { name: "今日の3つ" });
   await expect(top).toBeVisible();
-  await expect(top.getByRole("listitem")).toHaveText([/^①.*一$/, /^②.*二$/, /^③.*三$/]);
+  await expect(top.getByRole("listitem")).toHaveText([/^①「?一」?(整理中|（整理済み）今日メモした・作業30分)?$/, /^②「?二」?(整理中|（整理済み）今日メモした・作業30分)?$/, /^③「?三」?(整理中|（整理済み）今日メモした・作業30分)?$/]);
   await expect(page.getByText("四")).toBeVisible();
   await expect(page.getByText("残り4")).toBeVisible();
   await expect(page.getByText(/^\d{1,2}\/\d{1,2}\([日月火水木金土]\)$/)).toBeVisible();
@@ -64,10 +67,10 @@ test("完了 → 一覧から消え、『元に戻す』で戻る", async ({ pag
   await expect(page.getByText("歯医者を予約する")).toHaveCount(0);
   await page.getByRole("button", { name: "元に戻す" }).click();
   const titles = page.locator("[data-memo-title]");
-  await expect(titles).toHaveText(["歯医者を予約する", "田中さんに返信"]);
+  await expect(titles).toHaveText(["歯医者を予約する", "田中さんに返信"].map(titleOf));
   // the undo is persisted
   await page.reload();
-  await expect(titles).toHaveText(["歯医者を予約する", "田中さんに返信"]);
+  await expect(titles).toHaveText(["歯医者を予約する", "田中さんに返信"].map(titleOf));
 });
 
 test("右スワイプで完了、左スワイプでやめる（端20px内は受け付けない）", async ({ page }) => {
@@ -112,7 +115,7 @@ test("ホームにスピナー（role=progressbar）が一度も出ない", asyn
     }).observe(document, { childList: true, subtree: true, attributes: true });
   });
   await page.goto("/");
-  await expect(page.getByText("メモ", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-memo-title]").first()).toHaveText(titleOf("メモ"));
   expect(await page.evaluate(() => (window as unknown as { __seen: boolean }).__seen)).toBe(false);
   await expect(page.locator('[role="progressbar"]')).toHaveCount(0);
 });
