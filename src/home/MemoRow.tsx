@@ -14,6 +14,10 @@ type Props = {
   /** 0-2 for the big "today's three" rows, undefined for the small rows. */
   rank?: number;
   onDone: (memo: MemoDTO) => void;
+  /** The circle was tapped: complete now, and keep the row on screen while its check is drawn. */
+  onComplete: (memo: MemoDTO) => void;
+  /** The check is being drawn (HomeShell keeps the row for a moment after the completion is queued). */
+  completing?: boolean;
   onDrop: (memo: MemoDTO) => void;
   /** A tap on the row (not on the circle, not at the end of a swipe). */
   onOpen: (memo: MemoDTO) => void;
@@ -21,13 +25,17 @@ type Props = {
   now: number;
 };
 
-export function MemoRow({ memo, rank, onDone, onDrop, onOpen, now }: Props) {
+export function MemoRow({ memo, rank, onDone, onComplete, completing = false, onDrop, onOpen, now }: Props) {
   const [dx, setDx] = useState(0);
   const drag = useRef<{ x: number; y: number; active: boolean; dx: number } | null>(null);
   const swiped = useRef(false); // the touch in progress (or just ended) was a swipe, not a tap
 
   function onTouchStart(e: React.TouchEvent) {
     swiped.current = false;
+    if (completing) {
+      drag.current = null; // already completed: nothing to swipe
+      return;
+    }
     const t = e.touches[0];
     // Leave the screen edges to the OS back gesture.
     if (t.clientX < EDGE_PX || t.clientX > window.innerWidth - EDGE_PX) {
@@ -89,7 +97,19 @@ export function MemoRow({ memo, rank, onDone, onDrop, onOpen, now }: Props) {
         }}
       >
         {big && <span className="row-rank">{CIRCLED[rank]}</span>}
-        <button type="button" className="row-circle" aria-label={copy.done} onClick={() => onDone(memo)} />
+        <button
+          type="button"
+          className={completing ? "row-circle row-circle-done" : "row-circle"}
+          aria-label={copy.done}
+          disabled={completing}
+          onClick={() => onComplete(memo)}
+        >
+          {completing && (
+            <svg className="row-check" viewBox="0 0 22 22" aria-hidden="true">
+              <path d="M6 11.5 L9.8 15 L16 7.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+        </button>
         <button
           type="button"
           className="row-main"

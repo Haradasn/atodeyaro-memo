@@ -14,9 +14,10 @@ export const patchMemoSchema = z
     deadline: z.iso.datetime({ offset: true }).nullable(),
     effortMinutes: z.number().int().min(1).max(10080).nullable(),
     pinned: z.literal(false),
+    closedAt: z.iso.datetime({ offset: true }),
   })
   .partial()
-  .refine((v) => Object.values(v).some((x) => x !== undefined));
+  .refine((v) => Object.entries(v).some(([k, x]) => k !== "closedAt" && x !== undefined));
 
 export const placeSchema = z.object({ place: z.string().trim().min(1).max(200) });
 

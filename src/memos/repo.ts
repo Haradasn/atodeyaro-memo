@@ -99,18 +99,30 @@ async function recordEvent(db: Db, kind: EventKind, memoId: string, payload: Rec
 
 const statusEvent: Record<MemoStatus, EventKind> = { done: "completed", dropped: "dropped", open: "reopened" };
 
-export async function setStatus(db: Db, id: string, status: MemoStatus): Promise<MemoDTO | null> {
+/**
+ * Moves a memo between open / done / dropped. done sets doneAt, dropped sets droppedAt, open clears both
+ * (sortKey and any expired pin are left alone). `closedAt` backdates the close time (used by "undo"):
+ * only honored for done/dropped and only when it is not in the future; otherwise `now` is used.
+ */
+export async function setStatus(
+  db: Db,
+  id: string,
+  status: MemoStatus,
+  now: Date = new Date(),
+  closedAt?: Date,
+): Promise<MemoDTO | null> {
   const [before] = await db.select().from(memos).where(eq(memos.id, id));
   if (!before) return null;
   const rankAtEvent = await rankAmongOpen(db, before);
+  const at = closedAt && !Number.isNaN(closedAt.getTime()) && closedAt.getTime() <= now.getTime() ? closedAt : now;
   const [row] = await db
     .update(memos)
-    .set({ status, doneAt: status === "done" ? sql`now()` : null })
+    .set({ status, doneAt: status === "done" ? at : null, droppedAt: status === "dropped" ? at : null })
     .where(eq(memos.id, id))
     .returning();
   if (!row) return null;
   if (before.status !== status) await recordEvent(db, statusEvent[status], id, { rankAtEvent });
-  return toDTO(row);
+  return toDTO(row, now);
 }
 
 export type MemoEdit = {

@@ -9,10 +9,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   if (!isUuid(id)) return Response.json({ error: "not_found" }, { status: 404 });
   const parsed = patchMemoSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "invalid" }, { status: 400 });
-  const { status, ...edits } = parsed.data;
+  const { status, closedAt, ...edits } = parsed.data;
   const db = await getDb();
   const hasEdits = Object.values(edits).some((v) => v !== undefined);
   let memo = hasEdits ? await updateMemo(db, id, edits) : null;
-  if (status && (memo || !hasEdits)) memo = await setStatus(db, id, status);
+  if (status && (memo || !hasEdits)) memo = await setStatus(db, id, status, new Date(), closedAt ? new Date(closedAt) : undefined);
   return memo ? Response.json({ memo }) : Response.json({ error: "not_found" }, { status: 404 });
 }

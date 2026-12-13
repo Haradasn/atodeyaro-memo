@@ -1,0 +1,1 @@
+ALTER TABLE "passkeys" ADD COLUMN "secret_tag" text DEFAULT '' NOT NULL;

@@ -3,12 +3,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { categoryOrder, copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
+import { prefetchRegisterOptions, preloadPasskeyLib, registerPasskey } from "@/passkeys/client";
+import { OFFER_FLAG, OFFER_LATER, usePasskeySupport } from "@/passkeys/support";
 import { readCachedList, readView, writeCachedList, writeView, type View } from "./cache";
 import { Composer } from "./Composer";
 import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { MemoSheet } from "./MemoSheet";
+import { PasskeyOffer } from "./PasskeyOffer";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
+import { PERMANENT, requestOp } from "./sendStatus";
 import { UndoToast } from "./UndoToast";
 
 const UNDO_MS = 5000;
@@ -17,7 +21,24 @@ const NOTICE_MS = 4000;
 const POLL_MS = 3000;
 const MAX_POLLS = 10; // per pending episode
 
-type Undo = { memo: MemoDTO; message: string };
+type Undo = { memo: MemoDTO; message: string; hint?: string };
+
+const CHECK_MS = 250; // how long a completed row stays to finish drawing its check
+
+const HINT_KEY = "atodeyaro:hint:history:v1";
+const HINT_TIMES = 3;
+
+/** True for the first few completions on this device (counted in localStorage; any failure just means no hint). */
+function takeHistoryHint(): boolean {
+  try {
+    const n = Number(localStorage.getItem(HINT_KEY)) || 0;
+    if (n >= HINT_TIMES) return false;
+    localStorage.setItem(HINT_KEY, String(n + 1));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function formatToday(): string {
   const parts = new Intl.DateTimeFormat("ja-JP", {
@@ -30,15 +51,23 @@ function formatToday(): string {
   return `${get("month")}/${get("day")}(${get("weekday")})`;
 }
 
+/** Reads (and always clears) the flag a password login left; true if the offer should show on this device. */
+function takePasskeyOffer(): boolean {
+  try {
+    const flagged = sessionStorage.getItem(OFFER_FLAG) !== null;
+    sessionStorage.removeItem(OFFER_FLAG);
+    return flagged && localStorage.getItem(OFFER_LATER) === null;
+  } catch {
+    return false;
+  }
+}
+
 const noopSubscribe = () => () => {};
 
 const bySortKey = (a: MemoDTO, b: MemoDTO) => a.sortKey - b.sortKey;
 
 const withMemo = (list: MemoDTO[], memo: MemoDTO) =>
   list.some((m) => m.id === memo.id) ? list : [...list, memo].sort(bySortKey);
-
-/** Server errors that mean "this will never work": retrying would only block the queue. */
-const PERMANENT = new Set([400, 404, 409, 422]);
 
 const createOpOf = (memo: MemoDTO): Extract<OutboxOp, { kind: "create" }> => ({
   kind: "create",
@@ -69,6 +98,11 @@ export function HomeShell() {
   const [episode, setEpisode] = useState(0); // bumped when a memo is saved: a new pending episode, a fresh poll budget
   const [now, setNow] = useState(0); // when the list on screen was fetched (pins are judged against it)
   const [leaving, setLeaving] = useState(false); // a logout is in progress
+  const [offer, setOffer] = useState(false); // the one-time 「Face IDで入れるようにする？」 card
+  const [registering, setRegistering] = useState(false);
+  const passkeys = usePasskeySupport();
+  // Memos just completed from the circle: already queued, but kept on screen while the check is drawn.
+  const [fading, setFading] = useState<MemoDTO[]>([]);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const undoTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -80,6 +114,8 @@ export function HomeShell() {
   const cancelledCreates = useRef(new Map<string, "done" | "dropped">()); // creates cancelled while their POST was in flight
   const sync = useRef<() => void>(() => {});
   const leavingRef = useRef(false);
+  const fadingIds = useRef(new Set<string>()); // completed from the circle, still drawn for a moment: no second status
+  const fadeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
 
@@ -138,18 +174,7 @@ export function HomeShell() {
     }
 
     async function sendOp(op: OutboxOp): Promise<boolean> {
-      const res =
-        op.kind === "create"
-          ? await fetch("/api/memos", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ text: op.text, source: "web", idempotencyKey: op.idempotencyKey }),
-            })
-          : await fetch(`/api/memos/${op.id}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ status: op.status }),
-            });
+      const res = await requestOp(op);
       if (res.status === 401) {
         toLogin();
         return false;
@@ -253,6 +278,7 @@ export function HomeShell() {
       clearTimeout(undoTimer.current);
       clearTimeout(savedTimer.current);
       clearTimeout(noticeTimer.current);
+      fadeTimers.current.forEach((t) => clearTimeout(t));
     },
     [],
   );
@@ -261,6 +287,40 @@ export function HomeShell() {
     setSaved(text);
     clearTimeout(savedTimer.current);
     savedTimer.current = setTimeout(() => setSaved(null), SAVED_MS);
+  }, []);
+
+  // Right after a password login, offer Face ID once. (Read in a timeout so a dev double-mount does not eat the flag.)
+  useEffect(() => {
+    const id = setTimeout(() => {
+      if (passkeys && takePasskeyOffer()) setOffer(true);
+    }, 0);
+    return () => clearTimeout(id);
+  }, [passkeys]);
+
+  useEffect(() => {
+    if (passkeys) preloadPasskeyLib();
+  }, [passkeys]);
+  useEffect(() => {
+    if (offer) void prefetchRegisterOptions(); // ready before 「する」 is tapped
+  }, [offer]);
+
+  const registerFaceId = useCallback(async () => {
+    setRegistering(true);
+    const r = await registerPasskey();
+    setRegistering(false);
+    if (r !== "retry") setOffer(false); // keep the card so 「もう一度押して」 has something to press
+    if (r === "ok") flash(copy.passkeyRegistered);
+    else if (r === "retry") showNotice(copy.passkeyRetry);
+    else if (r === "failed") showNotice(copy.passkeyRegisterFailed);
+  }, [flash, showNotice]);
+
+  const offerLater = useCallback(() => {
+    setOffer(false);
+    try {
+      localStorage.setItem(OFFER_LATER, "1");
+    } catch {
+      /* the card may then come back after the next password login */
+    }
   }, []);
 
   const onSaved = useCallback(
@@ -300,6 +360,7 @@ export function HomeShell() {
   }, []);
 
   function leave(memo: MemoDTO, status: "done" | "dropped") {
+    if (fadingIds.current.has(memo.id)) return; // already completed; a swipe on the fading row must not add a second op
     if (memo.id.startsWith(PENDING_PREFIX)) {
       const create = createOpOf(memo);
       removeOp(create); // cancels it if it is still waiting
@@ -318,14 +379,36 @@ export function HomeShell() {
     }
     setOps(pending());
     setNotice(null);
-    setUndo({ memo, message: status === "done" ? copy.done : copy.dropped });
+    setUndo({
+      memo,
+      message: status === "done" ? copy.done : copy.dropped,
+      hint: status === "done" && takeHistoryHint() ? copy.historyHint : undefined,
+    });
     clearTimeout(undoTimer.current);
     undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
+  }
+
+  function complete(memo: MemoDTO) {
+    leave(memo, "done"); // queued at once; only the removal is delayed
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    fadingIds.current.add(memo.id);
+    setFading((cur) => [...cur.filter((m) => m.id !== memo.id), memo]);
+    const timer = setTimeout(() => {
+      fadeTimers.current.delete(memo.id);
+      fadingIds.current.delete(memo.id);
+      setFading((cur) => cur.filter((m) => m.id !== memo.id));
+    }, CHECK_MS);
+    fadeTimers.current.set(memo.id, timer);
   }
 
   function undoLast() {
     if (!undo) return;
     const { memo } = undo;
+    // The row is back for good: it may be completed again, so end its fade now.
+    clearTimeout(fadeTimers.current.get(memo.id));
+    fadeTimers.current.delete(memo.id);
+    fadingIds.current.delete(memo.id);
+    setFading((cur) => cur.filter((m) => m.id !== memo.id));
     clearTimeout(undoTimer.current);
     setUndo(null);
     if (memo.id.startsWith(PENDING_PREFIX)) {
@@ -348,8 +431,13 @@ export function HomeShell() {
   const merged = base ? [...base, ...adds.filter((a) => !base.some((b) => b.id === a.id))] : adds;
   const known = merged.map((m) => edits.find((e) => e.id === m.id) ?? m).sort(bySortKey);
   const shown = base || known.length > 0 || ops.some((o) => o.kind === "create") ? applyPending(known, ops) : null;
-  const top = view === "priority" ? (shown?.slice(0, 3) ?? []) : [];
-  const rest = view === "priority" ? (shown?.slice(3) ?? []) : [];
+  // What is drawn: the list plus rows that are still finishing their completion animation (same place as before).
+  const drawn =
+    shown && fading.length > 0
+      ? [...shown, ...fading.filter((f) => !shown.some((m) => m.id === f.id))].sort(bySortKey)
+      : shown;
+  const top = view === "priority" ? (drawn?.slice(0, 3) ?? []) : [];
+  const rest = view === "priority" ? (drawn?.slice(3) ?? []) : [];
   const waiting = shown?.some((m) => m.organizeStatus === "pending" && !m.id.startsWith(PENDING_PREFIX)) ?? false;
 
   // While the server is still organizing something, ask for the list again (the same GET/merge path as everything
@@ -395,6 +483,8 @@ export function HomeShell() {
         memo={m}
         rank={rank}
         onDone={(x) => leave(x, "done")}
+        onComplete={complete}
+        completing={fading.some((f) => f.id === m.id) && !shown?.some((s) => s.id === m.id)}
         onDrop={(x) => leave(x, "dropped")}
         onOpen={openMemo}
         now={now}
@@ -403,7 +493,7 @@ export function HomeShell() {
   );
   const groups = categoryOrder.map((name) => ({
     name,
-    items: (shown ?? []).filter((m) => (categoryOrder.find((c) => c === m.category) ?? copy.fallbackCategory) === name),
+    items: (drawn ?? []).filter((m) => (categoryOrder.find((c) => c === m.category) ?? copy.fallbackCategory) === name),
   }));
 
   return (
@@ -411,10 +501,20 @@ export function HomeShell() {
       <header className="home-head">
         <span className="home-date">{today}</span>
         {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
-        <HeaderMenu onBusy={setLeaving} onFailed={() => showNotice(copy.logoutFailed)} />
+        <HeaderMenu onBusy={setLeaving} onFailed={() => showNotice(copy.logoutFailed)} onPasskey={() => void registerFaceId()} />
       </header>
 
-      {base && shown && shown.length === 0 && <p className="home-empty">{copy.empty}</p>}
+      {offer && <PasskeyOffer busy={registering} onYes={() => void registerFaceId()} onLater={offerLater} />}
+
+      {base && shown && shown.length === 0 && (
+        <div className="home-empty">
+          <svg className="home-empty-mark" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+            <circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" strokeWidth="2.5" />
+          </svg>
+          <p className="home-empty-title">{copy.empty}</p>
+          <p className="home-empty-sub">{copy.emptyHint}</p>
+        </div>
+      )}
 
       {shown && shown.length > 0 && (
         <div className="view-switch" role="group" aria-label={copy.viewSwitch}>
@@ -464,7 +564,7 @@ export function HomeShell() {
             {saved}
           </div>
         )}
-        {undo && <UndoToast message={undo.message} onUndo={undoLast} />}
+        {undo && <UndoToast message={undo.message} hint={undo.hint} onUndo={undoLast} />}
         {notice && (
           <div className="toast" role="alert">
             {notice}

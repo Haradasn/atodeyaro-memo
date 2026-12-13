@@ -147,11 +147,11 @@ test("「完了」で一覧から消え、「元に戻す」が出る。戻す�
   await expect(rowOf(page, "終わらせる")).toHaveCount(1);
 });
 
-test("「やめる」も同じ経路で一覧から消える", async ({ page }) => {
-  await seed(page, ["やめるメモ"]);
+test("「やらない」も同じ経路で一覧から消える", async ({ page }) => {
+  await seed(page, ["やらないメモ"]);
   await page.goto("/");
-  await rowOf(page, "やめるメモ").locator(".row-main").click();
-  await sheet(page).getByRole("button", { name: "やめる" }).click();
+  await rowOf(page, "やらないメモ").locator(".row-main").click();
+  await sheet(page).getByRole("button", { name: "やらない" }).click();
   await expect(page.locator("[data-memo-row]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "元に戻す" })).toBeVisible();
 });

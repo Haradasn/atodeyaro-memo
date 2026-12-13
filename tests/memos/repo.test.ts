@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 import { createTestDb, type Db } from "@/db/client";
 import { asc, eq } from "drizzle-orm";
 import { events, memos } from "@/db/schema";
@@ -124,4 +124,45 @@ test("setStatus: 状態が変わらないときはイベントを増やさない
   const { memo } = await createMemo(db, { text: "a", source: "web" });
   await setStatus(db, memo.id, "open");
   expect(await db.select().from(events)).toHaveLength(0);
+});
+
+describe("setStatus: doneAt / droppedAt / closedAt", () => {
+  const now = new Date("2026-12-10T03:00:00Z");
+  const get = async (id: string) => (await db.select().from(memos).where(eq(memos.id, id)))[0];
+
+  test("done は doneAt=now・droppedAt=null、dropped は逆、open は両方 null", async () => {
+    const { memo } = await createMemo(db, { text: "a", source: "web" });
+    await setStatus(db, memo.id, "dropped", now);
+    let row = await get(memo.id);
+    expect([row.doneAt, row.droppedAt]).toEqual([null, now]);
+    await setStatus(db, memo.id, "done", now);
+    row = await get(memo.id);
+    expect([row.doneAt, row.droppedAt]).toEqual([now, null]);
+    await setStatus(db, memo.id, "open", now);
+    row = await get(memo.id);
+    expect([row.doneAt, row.droppedAt]).toEqual([null, null]);
+  });
+
+  test("closedAt が過去ならその時刻、未来なら now、open では無視", async () => {
+    const { memo } = await createMemo(db, { text: "a", source: "web" });
+    const past = new Date("2026-12-01T00:00:00Z");
+    await setStatus(db, memo.id, "done", now, past);
+    expect((await get(memo.id)).doneAt).toEqual(past);
+    await setStatus(db, memo.id, "dropped", now, new Date("2027-01-01T00:00:00Z"));
+    expect((await get(memo.id)).droppedAt).toEqual(now);
+    await setStatus(db, memo.id, "open", now, past);
+    const row = await get(memo.id);
+    expect([row.doneAt, row.droppedAt]).toEqual([null, null]);
+  });
+
+  test("reopen は sortKey を変えず、期限切れのピンに触らない", async () => {
+    const { memo } = await createMemo(db, { text: "a", source: "web" });
+    const expired = new Date("2026-12-09T00:00:00Z");
+    await db.update(memos).set({ pinnedUntil: expired }).where(eq(memos.id, memo.id));
+    await setStatus(db, memo.id, "done", now);
+    await setStatus(db, memo.id, "open", now);
+    const row = await get(memo.id);
+    expect(row.sortKey).toBe(memo.sortKey);
+    expect(row.pinnedUntil).toEqual(expired);
+  });
 });

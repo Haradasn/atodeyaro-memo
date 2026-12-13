@@ -307,9 +307,9 @@ test.describe("ログアウト", () => {
     await expect(page.getByRole("button", { name: "元に戻す" })).toHaveCount(0);
   });
 
-  test("未送信がある → やめておく で残り、フォーカスはメニューに戻る", async ({ page }) => {
+  test("未送信がある → ログアウトしない で残り、フォーカスはメニューに戻る", async ({ page }) => {
     await queueOneAndAsk(page);
-    await page.getByRole("button", { name: "やめておく" }).click();
+    await page.getByRole("button", { name: "ログアウトしない" }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(page).toHaveURL(/\/$/);
     expect(await outbox(page)).toContain("done");

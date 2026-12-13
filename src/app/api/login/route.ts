@@ -1,4 +1,4 @@
-import { MIN_PASSWORD_LENGTH, MIN_SECRET_LENGTH, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS, secretsMatch, signSession } from "@/lib/auth";
+import { MIN_PASSWORD_LENGTH, MIN_SECRET_LENGTH, secretsMatch, sessionSetCookie } from "@/lib/auth";
 
 export async function POST(req: Request) {
   const expected = process.env.APP_PASSWORD;
@@ -27,6 +27,6 @@ export async function POST(req: Request) {
     return Response.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const cookie = `${SESSION_COOKIE}=${signSession(new Date())}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_SECONDS}`;
+  const cookie = sessionSetCookie(new Date());
   return Response.json({ ok: true }, { status: 200, headers: { "Set-Cookie": cookie } });
 }

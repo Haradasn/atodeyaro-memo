@@ -1,23 +1,28 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
+import { clearHistoryCache } from "@/history/cache";
 import { clearCachedList } from "./cache";
+import { prefetchRegisterOptions } from "@/passkeys/client";
+import { usePasskeySupport } from "@/passkeys/support";
 import { setLoggingOut } from "./logoutState";
 import { clearOutbox, pending, type OutboxOp } from "./outbox";
 
 const LOGOUT_TIMEOUT_MS = 8000;
 const opKey = (o: OutboxOp) => o.uid ?? JSON.stringify(o);
 
-/** The 「…」 menu in the home header. Holds 「ログアウト」 for now. */
-export function HeaderMenu({ onFailed, onBusy }: { onFailed: () => void; onBusy: (busy: boolean) => void }) {
+/** The 「…」 menu in the home header: 「終わったもの」, 「Face IDを登録」, a divider, 「ログアウト」. */
+export function HeaderMenu({ onFailed, onBusy, onPasskey }: { onFailed: () => void; onBusy: (busy: boolean) => void; onPasskey: () => void }) {
+  const passkeys = usePasskeySupport();
   const [open, setOpen] = useState(false);
   const [unsent, setUnsent] = useState<number | null>(null); // set while the confirmation is shown
   const [busy, setBusy] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const firstItem = useRef<HTMLButtonElement>(null);
+  const firstItem = useRef<HTMLAnchorElement>(null);
   const confirming = unsent !== null;
 
   useEffect(() => {
@@ -28,9 +33,10 @@ export function HeaderMenu({ onFailed, onBusy }: { onFailed: () => void; onBusy:
       trigger.current?.focus();
     };
     document.addEventListener("keydown", onKey);
+    if (passkeys) void prefetchRegisterOptions(); // ready before 「Face IDを登録」 is tapped
     firstItem.current?.focus();
     return () => document.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, passkeys]);
 
   // A modal <dialog>: the rest of the page is inert, Escape and focus are handled by the browser.
   useEffect(() => {
@@ -75,6 +81,7 @@ export function HeaderMenu({ onFailed, onBusy }: { onFailed: () => void; onBusy:
       return;
     }
     clearCachedList();
+    clearHistoryCache();
     // Ops queued while the request was in flight were never confirmed: keep them, they send after the next login.
     if (pending().every((o) => confirmed.has(opKey(o)))) clearOutbox();
     window.location.replace("/login");
@@ -116,7 +123,24 @@ export function HeaderMenu({ onFailed, onBusy }: { onFailed: () => void; onBusy:
         <>
           <div className="menu-catcher" onClick={() => setOpen(false)} />
           <div className="menu-pop" role="menu">
-            <button type="button" ref={firstItem} role="menuitem" className="menu-item" onClick={start}>
+            <Link href="/history" ref={firstItem} role="menuitem" className="menu-item">
+              {copy.history}
+            </Link>
+            {passkeys && (
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setOpen(false);
+                  onPasskey();
+                }}
+              >
+                {copy.passkeyRegister}
+              </button>
+            )}
+            <div className="menu-sep" role="separator" />
+            <button type="button" role="menuitem" className="menu-item" onClick={start}>
               {copy.logout}
             </button>
           </div>

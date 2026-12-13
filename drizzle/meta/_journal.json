@@ -22,6 +22,27 @@
       "when": 1797144325453,
       "tag": "0002_flashy_falcon",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797150411354,
+      "tag": "0003_equal_cargill",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797153877437,
+      "tag": "0004_sticky_purifiers",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797154783597,
+      "tag": "0005_silent_clea",
+      "breakpoints": true
     }
   ]
 }
