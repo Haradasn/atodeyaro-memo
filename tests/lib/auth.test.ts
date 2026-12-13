@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { isAuthorized, signSession, verifySession } from "@/lib/auth";
 
-const API_TOKEN = "test-api-token";
+const API_TOKEN = "test-api-token-test-api-token-0123";
 const now = new Date("2026-01-01T00:00:00Z");
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
 const req = (headers: Record<string, string>) => new Request("http://localhost/api/x", { headers });
 
 beforeEach(() => {
-  vi.stubEnv("SESSION_SECRET", "test-secret");
+  vi.stubEnv("SESSION_SECRET", "test-secret-test-secret-test-secret-01");
   vi.stubEnv("API_TOKEN", API_TOKEN);
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -18,7 +18,7 @@ test("181日後は無効", () => expect(verifySession(signSession(now), addDays(
 test("改ざんされたセッションは無効", () => expect(verifySession(signSession(now) + "x", now)).toBe(false));
 test("別のシークレットで署名したものは無効", () => {
   const token = signSession(now);
-  vi.stubEnv("SESSION_SECRET", "other-secret");
+  vi.stubEnv("SESSION_SECRET", "other-secret-other-secret-other-secret-01");
   expect(verifySession(token, now)).toBe(false);
 });
 test("未来に発行されたセッションは無効", () => expect(verifySession(signSession(addDays(now, 1)), now)).toBe(false));
@@ -44,3 +44,7 @@ test("有効なセッションCookieは通る", () => {
   expect(isAuthorized(req({ cookie: `a=b; session=${signSession(new Date())}` }))).toBe(true);
 });
 test("壊れたセッションCookieは通らない", () => expect(isAuthorized(req({ cookie: "session=garbage" }))).toBe(false));
+test("API_TOKEN が32文字未満なら正しいBearerでも通らない", () => {
+  vi.stubEnv("API_TOKEN", "short-token");
+  expect(isAuthorized(req({ authorization: "Bearer short-token" }))).toBe(false);
+});

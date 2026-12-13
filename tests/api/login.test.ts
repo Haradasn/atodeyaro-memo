@@ -5,13 +5,13 @@ const post = (body: unknown) =>
   POST(new Request("http://localhost/api/login", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }));
 
 beforeEach(() => {
-  vi.stubEnv("APP_PASSWORD", "hunter2");
-  vi.stubEnv("SESSION_SECRET", "test-secret");
+  vi.stubEnv("APP_PASSWORD", "hunter2-hunter2-hunter2");
+  vi.stubEnv("SESSION_SECRET", "test-secret-test-secret-test-secret-01");
 });
 afterEach(() => vi.unstubAllEnvs());
 
 test("正しいパスワードで200とSet-Cookie", async () => {
-  const res = await post({ password: "hunter2" });
+  const res = await post({ password: "hunter2-hunter2-hunter2" });
   expect(res.status).toBe(200);
   const cookie = res.headers.get("set-cookie") ?? "";
   expect(cookie).toContain("session=");
@@ -39,5 +39,26 @@ test("APP_PASSWORD が未設定なら大きく失敗する", async () => {
 
 test("SESSION_SECRET が未設定なら大きく失敗する", async () => {
   vi.stubEnv("SESSION_SECRET", "");
-  await expect(post({ password: "hunter2" })).rejects.toThrow(/SESSION_SECRET/);
+  await expect(post({ password: "hunter2-hunter2-hunter2" })).rejects.toThrow(/SESSION_SECRET/);
+});
+
+test("APP_PASSWORD が16文字未満ならログインを拒否（500、本文は一般的、ログに理由）", async () => {
+  vi.stubEnv("APP_PASSWORD", "short");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const res = await post({ password: "short" });
+  expect(res.status).toBe(500);
+  expect(await res.json()).toEqual({ error: "server_misconfigured" });
+  expect(res.headers.get("set-cookie")).toBeNull();
+  expect(log.mock.calls.join(" ")).toMatch(/APP_PASSWORD/);
+  log.mockRestore();
+});
+
+test("SESSION_SECRET が32文字未満ならログインを拒否（500）", async () => {
+  vi.stubEnv("SESSION_SECRET", "too-short");
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const res = await post({ password: "hunter2-hunter2-hunter2" });
+  expect(res.status).toBe(500);
+  expect(res.headers.get("set-cookie")).toBeNull();
+  expect(log.mock.calls.join(" ")).toMatch(/SESSION_SECRET/);
+  log.mockRestore();
 });

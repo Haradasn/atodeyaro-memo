@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 async function login(page: Page) {
-  const res = await page.request.post("/api/login", { data: { password: "e2e-password" } });
+  const res = await page.request.post("/api/login", { data: { password: "e2e-password-e2e-password" } });
   expect(res.ok()).toBe(true);
 }
 

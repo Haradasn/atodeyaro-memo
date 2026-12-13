@@ -14,9 +14,9 @@ export default defineConfig({
     timeout: 120_000,
     env: {
       DATABASE_URL: "pglite:memory",
-      APP_PASSWORD: "e2e-password",
+      APP_PASSWORD: "e2e-password-e2e-password",
       SESSION_SECRET: "e2e-session-secret-e2e-session-secret",
-      API_TOKEN: "e2e-token",
+      API_TOKEN: "e2e-token-e2e-token-e2e-token-e2e-token",
     },
   },
 });

@@ -4,7 +4,7 @@ import { GET, POST } from "@/app/api/memos/route";
 import { PATCH } from "@/app/api/memos/[id]/route";
 import { PATCH as PATCH_PLACE } from "@/app/api/memos/[id]/place/route";
 
-const auth = { authorization: "Bearer tok" };
+const auth = { authorization: "Bearer tok-tok-tok-tok-tok-tok-tok-tok-tok-tok" };
 const req = (method: string, body?: unknown, headers: Record<string, string> = auth) =>
   new Request("http://localhost/api/memos", {
     method,
@@ -18,7 +18,7 @@ const list = async () => ((await (await GET(req("GET"))).json()) as { memos: { i
 const create = async (text: string) => ((await (await post({ text })).json()) as { memo: { id: string } }).memo.id;
 
 beforeEach(async () => {
-  vi.stubEnv("API_TOKEN", "tok");
+  vi.stubEnv("API_TOKEN", "tok-tok-tok-tok-tok-tok-tok-tok-tok-tok");
   setDbForTests(await createTestDb());
 });
 afterEach(() => {

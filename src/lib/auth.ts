@@ -1,5 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+export const MIN_PASSWORD_LENGTH = 16;
+export const MIN_SECRET_LENGTH = 32;
+
 export const SESSION_COOKIE = "session";
 export const SESSION_MAX_AGE_SECONDS = 180 * 24 * 60 * 60; // 15552000
 const SESSION_MAX_AGE_MS = SESSION_MAX_AGE_SECONDS * 1000;
@@ -47,6 +50,6 @@ function readCookie(header: string | null, name: string): string | undefined {
 export function isAuthorized(req: Request): boolean {
   const apiToken = process.env.API_TOKEN;
   const match = /^Bearer (.+)$/.exec(req.headers.get("authorization") ?? "");
-  if (apiToken && match && secretsMatch(match[1], apiToken)) return true;
+  if (apiToken && apiToken.length >= MIN_SECRET_LENGTH && match && secretsMatch(match[1], apiToken)) return true;
   return verifySession(readCookie(req.headers.get("cookie"), SESSION_COOKIE), new Date());
 }

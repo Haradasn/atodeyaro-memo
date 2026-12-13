@@ -11,7 +11,7 @@ const serverTitles = async (page: Page) =>
   ((await (await page.request.get("/api/memos")).json()).memos as { rawText: string }[]).map((m) => m.rawText);
 
 async function login(page: Page) {
-  const res = await page.request.post("/api/login", { data: { password: "e2e-password" } });
+  const res = await page.request.post("/api/login", { data: { password: "e2e-password-e2e-password" } });
   expect(res.ok()).toBe(true);
 }
 
