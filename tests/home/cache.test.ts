@@ -19,7 +19,7 @@ const memo = (id: string): MemoDTO => ({
   priorityReason: null,
   organizeStatus: "pending",
   ambiguousTerms: [],
-  clarifyQuestion: null,
+  clarifyQuestion: null, userEdited: [], reorganizing: false, reorganizeFailed: false, noteCount: 0,
 });
 
 function fakeStorage(data: Record<string, string> = {}): Storage {

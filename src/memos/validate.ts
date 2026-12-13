@@ -15,9 +15,15 @@ export const patchMemoSchema = z
     effortMinutes: z.number().int().min(1).max(10080).nullable(),
     pinned: z.literal(false),
     closedAt: z.iso.datetime({ offset: true }),
+    release: z.array(z.enum(["title", "category", "deadline", "effortMinutes"])).min(1).max(4),
   })
   .partial()
   .refine((v) => Object.entries(v).some(([k, x]) => k !== "closedAt" && x !== undefined));
+
+export const noteSchema = z.object({
+  text: z.string().trim().min(1).max(4000),
+  idempotencyKey: z.string().min(1).max(100),
+});
 
 export const placeSchema = z.object({ place: z.string().trim().min(1).max(200) });
 

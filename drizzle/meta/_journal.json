@@ -43,6 +43,13 @@
       "when": 1797154783597,
       "tag": "0005_silent_clea",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797158971475,
+      "tag": "0006_cloudy_blob",
+      "breakpoints": true
     }
   ]
 }

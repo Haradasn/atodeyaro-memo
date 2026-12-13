@@ -1,6 +1,6 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { memos, type Memo } from "@/db/schema";
+import { memoNotes, memos, type Memo } from "@/db/schema";
 import { anthropicOrganizer, DEFAULT_CATEGORIES, OrganizeError, type Organized, type Organizer } from "@/ai/organize";
 import { tokyoDate } from "@/ai/prompts/ja";
 import { isPinned, placeInList, reasonFor, SHIFT, type Rankable } from "@/ranking/rank";
@@ -29,6 +29,16 @@ function acceptableDeadline(s: string | null, createdAt: Date): Date | null {
 
 const MAX_ATTEMPTS = 3;
 
+/** A reorganize failure must not demote an already organized memo: only a not-yet-done memo becomes failed. */
+const failUnlessDone = (db: Db, id: string) =>
+  db
+    .update(memos)
+    .set({ organizeStatus: "failed" })
+    .where(and(eq(memos.id, id), sql`${memos.organizeStatus} <> 'done'`));
+
+const sameInstant = (col: typeof memos.organizeRequestedAt, d: Date | null) =>
+  sql`${col} is not distinct from ${d?.toISOString() ?? null}::timestamptz`;
+
 /**
  * Organizes one memo and saves the result. Never writes status or rawText, and never overwrites a
  * field named in userEdited. The memo's own row (organize fields + priorityReason + sortKey) is written
@@ -36,6 +46,11 @@ const MAX_ATTEMPTS = 3;
  * the AI was thinking the guard misses, and we re-read and recompute (so `done` never lacks a reason).
  * Neon-http has no transactions, so the only multi-statement part is the neighbour re-spacing, which runs
  * before that UPDATE and is harmless if it is repeated; it assumes a single writer (one user).
+ *
+ * Notes: the organizer sees the memo's notes (oldest first). organizedAt is the organize_requested_at the run
+ * started from (now when none), and the guard also pins organize_requested_at: a note that arrives mid-run
+ * makes the guard miss, and the loop re-reads and asks the organizer again with the new notes. A reorganize
+ * that fails leaves a done memo `done` (it stays "reorganizing" for the list-time retry).
  */
 export async function organizeMemo(db: Db, id: string, organizer: Organizer | null, now: Date): Promise<void> {
   const [first] = await db.select().from(memos).where(eq(memos.id, id));
@@ -44,28 +59,47 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
   if (!organizer) {
     await db
       .update(memos)
-      .set({ organizeStatus: "skipped", priorityReason: reasonFor(toRankable(first), now) })
+      .set({
+        organizeStatus: sql`case when ${memos.organizeStatus} = 'done' then 'done' else 'skipped' end`,
+        priorityReason: reasonFor(toRankable(first), now),
+      })
       .where(eq(memos.id, id));
     return;
   }
 
-  let result: Organized;
-  try {
-    result = await organizer({ rawText: first.rawText, place: first.place, createdAt: first.createdAt, now, categories: DEFAULT_CATEGORIES });
-  } catch (e) {
-    // Log the cause only (never the memo text).
-    const status = (e as { status?: number } | null)?.status;
-    console.error("organize failed", id, e instanceof OrganizeError ? e.reason : ((e as Error)?.name ?? e), status ?? "");
-    await db
-      .update(memos)
-      .set({ organizeStatus: "failed" })
-      .where(eq(memos.id, id));
-    return;
-  }
+  const organizeFor = async (memo: Memo): Promise<Organized | null> => {
+    const notes = await db.select().from(memoNotes).where(eq(memoNotes.memoId, id)).orderBy(asc(memoNotes.createdAt), asc(memoNotes.id));
+    try {
+      return await organizer({
+        rawText: memo.rawText,
+        place: memo.place,
+        createdAt: memo.createdAt,
+        now,
+        categories: DEFAULT_CATEGORIES,
+        notes: notes.map((n) => ({ text: n.text, createdAt: n.createdAt })),
+      });
+    } catch (e) {
+      // Log the cause only (never the memo text).
+      const status = (e as { status?: number } | null)?.status;
+      console.error("organize failed", id, e instanceof OrganizeError ? e.reason : ((e as Error)?.name ?? e), status ?? "");
+      await failUnlessDone(db, id);
+      return null;
+    }
+  };
+
+  let result = await organizeFor(first);
+  if (!result) return;
+  let resultFor = first.organizeRequestedAt;
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const [memo] = attempt === 0 ? [first] : await db.select().from(memos).where(eq(memos.id, id));
     if (!memo) return;
+    if (memo.organizeRequestedAt?.getTime() !== resultFor?.getTime()) {
+      // A note (or "organize again") arrived while the AI was thinking: ask again with what is there now.
+      result = await organizeFor(memo);
+      if (!result) return;
+      resultFor = memo.organizeRequestedAt;
+    }
     const edited = new Set<string>(memo.userEdited);
     const merged = {
       title: edited.has("title") ? memo.title : result.title,
@@ -81,7 +115,7 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
       ambiguousTerms: result.ambiguousTerms,
       clarifyQuestion: result.clarifyQuestion,
       organizeStatus: "done",
-      organizedAt: now,
+      organizedAt: memo.organizeRequestedAt ?? now,
       priorityReason: reasonFor(me, now),
     };
     if (!edited.has("title")) set.title = merged.title;
@@ -113,13 +147,14 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
           sql`${memos.effortMinutes} is not distinct from ${memo.effortMinutes}::integer`,
           sql`${memos.pinnedUntil} is not distinct from ${memo.pinnedUntil?.toISOString() ?? null}::timestamptz`,
           eq(memos.sortKey, memo.sortKey),
+          sameInstant(memos.organizeRequestedAt, memo.organizeRequestedAt),
         ),
       )
       .returning({ id: memos.id });
     if (done.length > 0) return;
   }
   // The memo kept changing under us: leave it for the list-time retry.
-  await db.update(memos).set({ organizeStatus: "failed" }).where(eq(memos.id, id));
+  await failUnlessDone(db, id);
 }
 
 let testOrganizer: Organizer | null | undefined;

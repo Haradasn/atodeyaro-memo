@@ -124,7 +124,7 @@ export function applyPending(list: MemoDTO[], ops: OutboxOp[]): MemoDTO[] {
       priorityReason: null,
       organizeStatus: "pending",
       ambiguousTerms: [],
-      clarifyQuestion: null,
+      clarifyQuestion: null, userEdited: [], reorganizing: false, reorganizeFailed: false, noteCount: 0,
     });
   }
   return out;

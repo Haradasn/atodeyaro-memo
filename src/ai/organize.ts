@@ -12,7 +12,7 @@ export type Organized = {
   clarifyQuestion: string | null;
 };
 
-export type OrganizerInput = { rawText: string; place: string | null; createdAt: Date; now: Date; categories: string[] };
+export type OrganizerInput = { rawText: string; place: string | null; createdAt: Date; now: Date; categories: string[]; notes?: { text: string; createdAt: Date }[] };
 export type Organizer = (input: OrganizerInput) => Promise<Organized>;
 
 export { DEFAULT_CATEGORIES };
