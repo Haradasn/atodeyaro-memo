@@ -3,25 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
+import type { EditableField } from "@/db/schema";
+import { NotesPanel } from "./NotesPanel";
 import { LeaveToAi, PropertyCard } from "./PropertyCard";
+import { formatMemoTime } from "./time";
 
 const CLOSE_DRAG_PX = 100;
 const TITLE_MAX = 200;
-
-/** 「12/13(土) 9:12」 in Asia/Tokyo. */
-function formatMemoTime(iso: string): string {
-  const parts = new Intl.DateTimeFormat("ja-JP", {
-    timeZone: "Asia/Tokyo",
-    month: "numeric",
-    day: "numeric",
-    weekday: "short",
-    hour: "numeric",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(iso));
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("month")}/${get("day")}(${get("weekday")}) ${get("hour")}:${get("minute")}`;
-}
 
 type Props = {
   memo: MemoDTO;
@@ -53,6 +41,9 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   const [titleFocused, setTitleFocused] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
+  const [organizing, setOrganizing] = useState(false); // the AI is working on a note: what it may change is dimmed
+  const [flash, setFlash] = useState<EditableField[]>([]); // what just changed
+  const [watchToken, setWatchToken] = useState(0);
   const [dy, setDy] = useState(0);
   const drag = useRef<{ y: number; dy: number } | null>(null);
 
@@ -116,7 +107,11 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
     return run;
   }
 
-  const patch = (body: object) => send("", { method: "PATCH", body });
+  const patch = async (body: object) => {
+    const ok = await send("", { method: "PATCH", body });
+    if (ok && "release" in body && mounted.current) setWatchToken((n) => n + 1); // 「AIに任せる」 starts another pass: follow it
+    return ok;
+  };
   const move = (dir: "up" | "down") => send("/move", { method: "POST", body: { dir } });
 
   const title = memo.title ?? memo.rawText;
@@ -178,13 +173,15 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
           <span className="sheet-grip" aria-hidden="true" />
         </div>
 
-        <div className="sheet-body">
+        <div className="sheet-body" data-organizing={organizing || undefined}>
           <div className="sheet-title-wrap">
             <input
               className="sheet-title"
               aria-label={copy.sheetTitle}
               value={draft ?? title}
               maxLength={TITLE_MAX}
+              data-ai={!memo.userEdited.includes("title") || undefined}
+              data-flash={flash.includes("title") || undefined}
               enterKeyHint="done"
               onChange={(e) => setDraft(e.target.value)}
               onFocus={() => setTitleFocused(true)}
@@ -222,13 +219,17 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
             {memo.place && <span>{`${copy.sheetPlace}: ${memo.place}`}</span>}
           </p>
 
-          {/* Task 3: the notes thread and the input go here, under the quote and its meta line. */}
+          <NotesPanel
+            memo={memo}
+            watchToken={watchToken}
+            onUpdated={onUpdated}
+            onUnauthorized={onUnauthorized}
+            release={(fields) => patch({ release: fields })}
+            onOrganizing={setOrganizing}
+            onFlash={setFlash}
+          />
 
-          {memo.ambiguousTerms.length > 0 && memo.clarifyQuestion && (
-            <p className="sheet-clarify">{memo.clarifyQuestion}</p>
-          )}
-
-          <PropertyCard memo={memo} patch={patch} />
+          <PropertyCard memo={memo} patch={patch} flash={flash} />
 
           <section className="sheet-rank" aria-label={copy.sheetReason}>
             <p className="sheet-reason">{memo.priorityReason}</p>

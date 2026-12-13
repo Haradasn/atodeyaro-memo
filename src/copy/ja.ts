@@ -144,6 +144,18 @@ export const copy = {
   unpin: "ピンを外す",
   notSentYet: "まだ送れてないから、送れたら開けるよ",
   editFailed: "つながってからもう一度やってみて",
+  noteLabel: "付け足す・言い直す",
+  notePlaceholder: "付け足す・言い直す…",
+  noteSend: "送る",
+  noteMeta: "付け足し",
+  noteOlder: (n: number) => `前の${n}件も見る`,
+  reorganizing: "整理し直してる…",
+  reorganized: "整理し直した",
+  reorganizedSame: "メモに足した。内容はそのまま",
+  reorganizedKept: (field: string) => `整理し直した。${field}は自分で決めたまま`,
+  reorganizeFailed: "足したけど整理し直せなかった",
+  reorganizeRetry: "もう一度",
+  noteTooLong: "長すぎて送れない。分けて送って",
 };
 
 /** Effort choices of the detail sheet: label and minutes. */

@@ -1812,3 +1812,117 @@ body:has(.review) {
 .review-bye {
   align-items: flex-start;
 }
+
+/* Notes under the quote: thread, input, and what the AI is doing with them. */
+.notes {
+  display: grid;
+  gap: 8px;
+}
+
+.notes-thread {
+  display: grid;
+  gap: 8px;
+}
+
+.notes-item[data-pending] {
+  opacity: 0.6;
+}
+
+.notes-meta {
+  margin: 4px 0 0 15px;
+}
+
+.notes-older {
+  justify-self: start;
+  color: var(--text-sub);
+  font-size: 14px;
+}
+
+.notes-input {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.notes-area {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 124px; /* about five lines */
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+  resize: none;
+}
+
+.notes-area:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.notes-send {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 14px;
+  background: var(--action);
+  color: var(--bg);
+  font-size: 20px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notes-send:disabled {
+  opacity: 0.4;
+}
+
+.notes-send:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.notes-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 20px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-sub);
+}
+
+.notes-ai {
+  color: var(--ai);
+}
+
+/* While a note is being organized, what the AI may change is dimmed. */
+.sheet-body[data-organizing] [data-ai] {
+  opacity: 0.5;
+}
+
+@keyframes ai-flash {
+  from {
+    background: color-mix(in srgb, var(--ai) 12%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+[data-flash] {
+  animation: ai-flash 1.5s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-flash] {
+    animation: none;
+  }
+}

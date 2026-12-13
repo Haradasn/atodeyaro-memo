@@ -20,10 +20,12 @@ function formatDeadline(iso: string): string {
 type Props = {
   memo: MemoDTO;
   patch: (body: object) => Promise<boolean>;
+  /** Rows whose value the AI just changed (they flash). */
+  flash?: EditableField[];
 };
 
 /** 締め切り / 作業量 / 分類: one row open at a time; choosing saves and closes. */
-export function PropertyCard({ memo, patch }: Props) {
+export function PropertyCard({ memo, patch, flash = [] }: Props) {
   const [open, setOpen] = useState<Row | null>(null);
   const category = categoryOrder.find((c) => c === memo.category) ?? copy.fallbackCategory;
   const effortLabel = effortChoices.find(([, m]) => m === memo.effortMinutes)?.[0] ?? (memo.effortMinutes ? `${memo.effortMinutes}分` : null);
@@ -47,7 +49,7 @@ export function PropertyCard({ memo, patch }: Props) {
           onClick={() => setOpen(isOpen ? null : row)}
         >
           <span className="prop-label">{label}</span>
-          <span className={row === "deadline" && memo.deadline ? "prop-value prop-deadline" : "prop-value"} data-empty={empty || undefined}>
+          <span className={row === "deadline" && memo.deadline ? "prop-value prop-deadline" : "prop-value"} data-empty={empty || undefined} data-ai={!edited || undefined} data-flash={flash.includes(row) || undefined}>
             {edited && <span className="prop-dot" role="img" aria-label={copy.handEdited} />}
             {value}
           </span>
