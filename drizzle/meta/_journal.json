@@ -22,6 +22,13 @@
       "when": 1797144325453,
       "tag": "0002_flashy_falcon",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797150411354,
+      "tag": "0003_equal_cargill",
+      "breakpoints": true
     }
   ]
 }

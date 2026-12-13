@@ -1,4 +1,5 @@
-import { doublePrecision, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export type MemoStatus = "open" | "done" | "dropped";
 export type OrganizeStatus = "pending" | "done" | "failed" | "skipped";
@@ -23,6 +24,7 @@ export const memos = pgTable("memos", {
   idempotencyKey: text("idempotency_key").unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   doneAt: timestamp("done_at", { withTimezone: true }),
+  droppedAt: timestamp("dropped_at", { withTimezone: true }),
   organizeStatus: text("organize_status").$type<OrganizeStatus>().notNull().default("pending"),
   organizeAttempts: integer("organize_attempts").notNull().default(0),
   organizedAt: timestamp("organized_at", { withTimezone: true }),
@@ -31,7 +33,11 @@ export const memos = pgTable("memos", {
   ambiguousTerms: text("ambiguous_terms").array().notNull().default([]),
   clarifyQuestion: text("clarify_question"),
   userEdited: text("user_edited").$type<EditableField[]>().array().notNull().default([]),
-});
+}, (t) => [
+  index("memos_closed_idx")
+    .on(sql`coalesce(${t.doneAt}, ${t.droppedAt}) desc`, sql`${t.id} desc`)
+    .where(sql`${t.status} <> 'open'`),
+]);
 
 export const events = pgTable("events", {
   id: uuid("id").primaryKey().defaultRandom(),
