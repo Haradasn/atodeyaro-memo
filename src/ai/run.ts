@@ -61,7 +61,7 @@ const MAX_ATTEMPTS = 3;
 /**
  * Organizes one memo and saves the result. Never writes status or rawText, and never overwrites a
  * field named in userEdited. The memo's own row (organize fields + priorityReason + sortKey) is written
- * in ONE UPDATE guarded by "userEdited and status unchanged since I read it"; if the user edited while
+ * in ONE UPDATE guarded by "status, userEdited and the four editable columns unchanged since I read them"; if the user edited while
  * the AI was thinking the guard misses, and we re-read and recompute (so `done` never lacks a reason).
  * Neon-http has no transactions, so the only multi-statement part is the neighbour re-spacing, which runs
  * before that UPDATE and is harmless if it is repeated; it assumes a single writer (one user).
@@ -103,14 +103,20 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
       effortMinutes: edited.has("effortMinutes") ? memo.effortMinutes : result.effortMinutes,
     };
     const me = { ...toRankable(memo), deadline: merged.deadline, effortMinutes: merged.effortMinutes };
+    // Only AI-owned fields are written: a field named in userEdited is never part of the SET,
+    // so it cannot be clobbered. The user-owned values still feed priorityReason, which is why the
+    // guard below also pins all four editable columns to what we read.
     const set: Partial<typeof memos.$inferInsert> = {
-      ...merged,
       ambiguousTerms: result.ambiguousTerms,
       clarifyQuestion: result.clarifyQuestion,
       organizeStatus: "done",
       organizedAt: now,
       priorityReason: reasonFor(me, now),
     };
+    if (!edited.has("title")) set.title = merged.title;
+    if (!edited.has("category")) set.category = merged.category;
+    if (!edited.has("deadline")) set.deadline = merged.deadline;
+    if (!edited.has("effortMinutes")) set.effortMinutes = merged.effortMinutes;
     if (memo.status === "open" && !isPinned(me, now)) {
       const open = (await db.select().from(memos).where(eq(memos.status, "open")).orderBy(memos.sortKey, memos.createdAt, memos.id)).map(toRankable);
       const { key, shiftIds } = placeInList(open.filter((x) => x.id !== id), me, now);
@@ -125,7 +131,17 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
     const done = await db
       .update(memos)
       .set(set)
-      .where(and(eq(memos.id, id), eq(memos.status, memo.status), sql`${memos.userEdited} = ${sql.param(memo.userEdited)}::text[]`))
+      .where(
+        and(
+          eq(memos.id, id),
+          eq(memos.status, memo.status),
+          sql`array_to_string(${memos.userEdited}, ',') = ${memo.userEdited.join(",")}`,
+          sql`${memos.title} is not distinct from ${memo.title}::text`,
+          sql`${memos.category} is not distinct from ${memo.category}::text`,
+          sql`${memos.deadline} is not distinct from ${memo.deadline?.toISOString() ?? null}::timestamptz`,
+          sql`${memos.effortMinutes} is not distinct from ${memo.effortMinutes}::integer`,
+        ),
+      )
       .returning({ id: memos.id });
     if (done.length > 0) return;
   }

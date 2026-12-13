@@ -162,3 +162,27 @@ test("done にした行は必ず priorityReason と sortKey が同時に入る",
   expect(r.organizeStatus).toBe("done");
   expect(r.priorityReason).toBe("締め切りまで1日・作業3時間");
 });
+
+test("整理中に、編集済みの項目をもう一度直しても、新しい値が残る", async () => {
+  const m = await mk();
+  await updateMemo(db, m.id, { title: "最初の編集" });
+  const slow: Organizer = async () => {
+    await updateMemo(db, m.id, { title: "整理中の再編集", effortMinutes: 30 });
+    return out();
+  };
+  await organizeMemo(db, m.id, slow, now);
+  const r = await row(m.id);
+  expect(r).toMatchObject({ title: "整理中の再編集", effortMinutes: 30, organizeStatus: "done" });
+  expect(r.priorityReason).toBe("締め切りまで2日・作業30分");
+});
+
+test("整理中に、編集済みのタイトルだけ再編集（userEdited 不変）でも上書きしない", async () => {
+  const m = await mk();
+  await updateMemo(db, m.id, { title: "最初の編集" });
+  const slow: Organizer = async () => {
+    await updateMemo(db, m.id, { title: "二回目" });
+    return out();
+  };
+  await organizeMemo(db, m.id, slow, now);
+  expect((await row(m.id)).title).toBe("二回目");
+});
