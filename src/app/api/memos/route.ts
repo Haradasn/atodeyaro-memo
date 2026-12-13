@@ -1,0 +1,19 @@
+import { getDb } from "@/db/client";
+import { isAuthorized } from "@/lib/auth";
+import { createMemo, listOpenMemos } from "@/memos/repo";
+import { createMemoSchema } from "@/memos/validate";
+
+const unauthorized = () => Response.json({ error: "unauthorized" }, { status: 401 });
+
+export async function POST(req: Request) {
+  if (!isAuthorized(req)) return unauthorized();
+  const parsed = createMemoSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return Response.json({ error: "invalid" }, { status: 400 });
+  const { memo, created } = await createMemo(await getDb(), parsed.data);
+  return Response.json({ memo }, { status: created ? 201 : 200 });
+}
+
+export async function GET(req: Request) {
+  if (!isAuthorized(req)) return unauthorized();
+  return Response.json({ memos: await listOpenMemos(await getDb()) });
+}
