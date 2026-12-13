@@ -262,16 +262,15 @@ export function HomeShell() {
   function leave(memo: MemoDTO, status: "done" | "dropped") {
     if (memo.id.startsWith(PENDING_PREFIX)) {
       const create = createOpOf(memo);
-      const wasQueued = removeOp(create);
-      if (wasQueued && sending.current.has(create.idempotencyKey)) {
-        cancelledCreates.current.set(create.idempotencyKey, status); // its POST is in flight: undo it on arrival
-      } else if (!wasQueued) {
-        // Not in the queue any more: it was sent (the real memo exists) or its POST is in flight.
-        const realId = realIds.current.get(create.idempotencyKey);
-        if (realId) {
-          enqueue({ kind: "status", id: realId, status });
-          sync.current();
-        }
+      removeOp(create); // cancels it if it is still waiting
+      const realId = realIds.current.get(create.idempotencyKey);
+      if (realId) {
+        // already sent: the real memo exists
+        enqueue({ kind: "status", id: realId, status });
+        sync.current();
+      } else if (sending.current.has(create.idempotencyKey)) {
+        // its POST is in flight (or its answer is being read): undo it as soon as the real id is known
+        cancelledCreates.current.set(create.idempotencyKey, status);
       }
     } else {
       enqueue({ kind: "status", id: memo.id, status });

@@ -29,7 +29,7 @@ describe("outbox", () => {
     const s = fakeStorage();
     enqueue(done("a"), s);
     enqueue(create("x", "k1"), s);
-    expect(pending(s)).toEqual([done("a"), create("x", "k1")]);
+    expect(pending(s)).toMatchObject([done("a"), create("x", "k1")]);
   });
 
   test("flush は成功した操作だけ取り除き、順序を保つ", async () => {
@@ -40,11 +40,11 @@ describe("outbox", () => {
     // the third op fails: it and everything after it stays, in order
     const left = await flush(async (op) => {
       sent.push(op);
-      return JSON.stringify(op) !== JSON.stringify(ops[2]);
+      return JSON.stringify({ ...op, uid: undefined }) !== JSON.stringify(ops[2]);
     }, s);
     expect(left).toBe(2);
-    expect(pending(s)).toEqual([ops[2], ops[3]]);
-    expect(sent).toEqual(ops.slice(0, 3));
+    expect(pending(s)).toMatchObject([ops[2], ops[3]]);
+    expect(sent).toMatchObject(ops.slice(0, 3));
   });
 
   test("flush 中に積まれた操作や取り消された操作を巻き込まない", async () => {
@@ -57,7 +57,30 @@ describe("outbox", () => {
       return true;
     }, s);
     expect(left).toBe(1);
-    expect(pending(s)).toEqual([done("late")]);
+    expect(pending(s)).toMatchObject([done("late")]);
+  });
+
+  test("送信中に同じ操作が積まれても、送信済みの分だけが取り除かれる", async () => {
+    const s = fakeStorage();
+    enqueue(done("A"), s); // in flight below
+    const left = await flush(async () => {
+      // while that request is in flight the user undoes and does it again: identical to the in-flight op
+      enqueue({ kind: "status", id: "A", status: "open" }, s);
+      enqueue(done("A"), s);
+      return true;
+    }, s);
+    expect(left).toBe(2);
+    expect(pending(s)).toMatchObject([{ kind: "status", id: "A", status: "open" }, done("A")]);
+  });
+
+  test("removeOp は uid のある操作を、同じ内容の別の操作と取り違えない", () => {
+    const s = fakeStorage();
+    enqueue(done("A"), s);
+    enqueue(done("A"), s);
+    const [first, second] = pending(s);
+    expect(removeOp(second, s)).toBe(true);
+    expect(removeOp(second, s)).toBe(false); // exactly once
+    expect(pending(s)).toEqual([first]);
   });
 
   test("壊れた保存内容は空の列として扱う", () => {
@@ -91,7 +114,7 @@ describe("outbox when storage fails", () => {
 
   test("enqueue は false を返すが、この回の間は pending に残り、flush で送れる", async () => {
     expect(enqueue(done("a"), broken)).toBe(false);
-    expect(pending(broken)).toEqual([done("a")]);
+    expect(pending(broken)).toMatchObject([done("a")]);
     expect(await flush(async () => true, broken)).toBe(0);
     expect(pending(broken)).toEqual([]);
   });

@@ -2,9 +2,10 @@ import type { MemoDTO } from "@/memos/repo";
 
 const KEY = "atodeyaro:outbox:v1";
 
+/** `uid` is assigned by `enqueue`: it identifies one queued entry, so two identical actions never get mixed up. */
 export type OutboxOp =
-  | { kind: "status"; id: string; status: "open" | "done" | "dropped" }
-  | { kind: "create"; text: string; idempotencyKey: string };
+  | { kind: "status"; id: string; status: "open" | "done" | "dropped"; uid?: string }
+  | { kind: "create"; text: string; idempotencyKey: string; uid?: string };
 
 export const PENDING_PREFIX = "pending:";
 
@@ -44,15 +45,21 @@ export function pending(storage: Storage | undefined = defaultStorage()): Outbox
 
 /** Returns false when the op could not be made durable (it is still kept in memory for this session). */
 export function enqueue(op: OutboxOp, storage: Storage | undefined = defaultStorage()): boolean {
+  op = { ...op, uid: crypto.randomUUID() };
   if (write([...stored(storage), op], storage)) return true;
   unsaved.set(storage, [...(unsaved.get(storage) ?? []), op]);
   return false;
 }
 
-/** Removes the first op equal to `op` (used to cancel a not-yet-sent create). Returns whether one was removed. */
+/**
+ * Removes one entry: the one with `op.uid`, or (no uid given, e.g. cancelling a create) the first equal one.
+ * Returns whether one was removed.
+ */
 export function removeOp(op: OutboxOp, storage: Storage | undefined = defaultStorage()): boolean {
-  const target = JSON.stringify(op);
-  const find = (ops: OutboxOp[]) => ops.findIndex((o) => JSON.stringify(o) === target);
+  const bare = (o: OutboxOp) => JSON.stringify({ ...o, uid: undefined });
+  const target = bare(op);
+  const find = (ops: OutboxOp[]) =>
+    ops.findIndex((o) => (op.uid ? o.uid === op.uid : bare(o) === target));
   const ops = stored(storage);
   const at = find(ops);
   if (at >= 0) {
