@@ -1,10 +1,10 @@
 import { sql } from "drizzle-orm";
-import { doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { date, doublePrecision, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export type MemoStatus = "open" | "done" | "dropped";
 export type OrganizeStatus = "pending" | "done" | "failed" | "skipped";
 export type EditableField = "title" | "category" | "deadline" | "effortMinutes";
-export type EventKind = "completed" | "dropped" | "reopened" | "rank_adjusted" | "edited";
+export type EventKind = "completed" | "dropped" | "reopened" | "rank_adjusted" | "edited" | "reminder_feedback";
 export type MemoSource = "shortcut" | "web" | "line";
 
 export const memos = pgTable("memos", {
@@ -67,3 +67,66 @@ export const passkeys = pgTable("passkeys", {
 });
 
 export type Passkey = typeof passkeys.$inferSelect;
+
+/** App settings (single row, id = 1). Times are HH:MM in Asia/Tokyo. Edited from the settings screen (Plan 4). */
+export const settings = pgTable("settings", {
+  id: integer("id").primaryKey().default(1),
+  morningTime: text("morning_time").notNull().default("07:30"),
+  nightTime: text("night_time").notNull().default("23:00"),
+  dailyCap: integer("daily_cap").notNull().default(3),
+  /** Multiplies the reminder lead time; nudged by the 「早すぎ／遅すぎ」 answers (0.5–2). */
+  reminderFactor: doublePrecision("reminder_factor").notNull().default(1),
+});
+
+export type Settings = typeof settings.$inferSelect;
+
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSuccessAt: timestamp("last_success_at", { withTimezone: true }),
+  failures: integer("failures").notNull().default(0),
+});
+
+export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
+
+export type NotificationKind = "morning" | "night" | "reminder" | "test";
+/** sending = claimed by a tick; sent = delivered to at least one device; merged = a reminder folded into the next morning. */
+export type NotificationStatus = "sending" | "sent" | "merged";
+
+export const notifications = pgTable("notifications", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind").$type<NotificationKind>().notNull(),
+  memoId: uuid("memo_id").references(() => memos.id),
+  /** morning:YYYY-MM-DD, night:YYYY-MM-DD, reminder:<memoId>:<deadline ISO>, test:<uuid> */
+  dedupeKey: text("dedupe_key").notNull().unique(),
+  status: text("status").$type<NotificationStatus>().notNull().default("sending"),
+  scheduledFor: timestamp("scheduled_for", { withTimezone: true }).notNull(),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+});
+
+export type NotificationRow = typeof notifications.$inferSelect;
+
+export type ClarificationStatus = "pending" | "answered" | "given_up";
+
+/** Questions of the night review about ambiguous memos (one row per memo). */
+export const clarifications = pgTable("clarifications", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  memoId: uuid("memo_id")
+    .notNull()
+    .unique()
+    .references(() => memos.id),
+  question: text("question").notNull(),
+  answer: text("answer"),
+  candidates: text("candidates").array().notNull().default([]),
+  status: text("status").$type<ClarificationStatus>().notNull().default("pending"),
+  firstAskedOn: date("first_asked_on").notNull(),
+  lastAskedOn: date("last_asked_on").notNull(),
+  askedDays: integer("asked_days").notNull().default(1),
+  answeredAt: timestamp("answered_at", { withTimezone: true }),
+});
+
+export type Clarification = typeof clarifications.$inferSelect;

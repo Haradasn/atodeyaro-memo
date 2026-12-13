@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { events, memos } from "@/db/schema";
 import { reasonCopy } from "@/copy/ja";
@@ -111,4 +111,29 @@ export async function moveMemo(db: Db, id: string, dir: "up" | "down", now: Date
   if (!row) return null;
   await db.insert(events).values({ kind: "rank_adjusted", memoId: id, payload: { from, to } });
   return (await listOpenMemos(db)).find((m) => m.id === id) ?? null;
+}
+
+/**
+ * The order the base rule gives, keeping pinned memos at their current positions: the unpinned memos are
+ * sorted by compareBase and fill the remaining slots. `list` is the open list in display order.
+ */
+export function rerankOrder<T extends Rankable>(list: T[], now: Date): T[] {
+  const free = list.filter((m) => !isPinned(m, now)).sort((a, b) => compareBase(a, b, now));
+  let i = 0;
+  return list.map((m) => (isPinned(m, now) ? m : free[i++]));
+}
+
+/** Re-sorts the whole open list (morning, before the notification). Keys become 1000, 2000, … in one UPDATE. */
+export async function rerankAll(db: Db, now: Date): Promise<void> {
+  const rows = await db.select().from(memos).where(eq(memos.status, "open")).orderBy(memos.sortKey, memos.createdAt, memos.id);
+  if (rows.length === 0) return;
+  const order = rerankOrder(rows, now);
+  if (order.every((m, i) => m.id === rows[i].id && m.sortKey === (i + 1) * 1000)) return;
+  const values = sql.join(
+    order.map((m, i) => sql`(${m.id}::uuid, ${(i + 1) * 1000}::double precision)`),
+    sql`, `,
+  );
+  await db.execute(
+    sql`update ${memos} set sort_key = v.k from (values ${values}) as v(id, k) where ${memos.id} = v.id and ${memos.status} = 'open'`,
+  );
 }

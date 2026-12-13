@@ -132,3 +132,16 @@ export const reasonCopy = {
   effortDays: (d: number) => `作業${d}日`,
   join: "・",
 };
+
+/** Push notification text. One kind mark at the start; information as short noun phrases. */
+export const notifyCopy = {
+  morningTitle: "☀ 今日の3つ",
+  morningLine: (i: number, t: string) => `${i + 1}. ${t}`,
+  morningSoon: (titles: string[], more: number) => `そろそろ: ${titles.join("、")}${more > 0 ? ` ほか${more}件` : ""}`,
+  reminderTitle: "⏰ そろそろ着手",
+  reminderBody: (t: string, reason: string) => `${t}\n${reason}`,
+  nightTitle: "☾ 夜の総括",
+  nightBody: (questions: number) => (questions > 0 ? `質問${questions}つと、明日の3つ。1分で終わる` : "明日の3つを確認。1分で終わる"),
+  testTitle: "通知のテスト",
+  testBody: "これが見えていれば届いてる",
+};
