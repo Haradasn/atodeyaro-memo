@@ -57,3 +57,10 @@
 - まとめの数字は画面上ですぐ直す。最初のページとまとめは端末に保存（キー `atodeyaro:history:v1`、失敗しても動く）。
 - [ ] 失敗するe2e：今週のまとめ（件数・先週比・分類・中央値）、空の週の文言、日ごとの見出しと件数、完了とやらないの見分け、行を開くと原文、検索（変換中は送らない：`compositionstart`〜`end` を発火して確認）、絞り込みと URL、50件を超えると次を読む、「戻す」でホームに戻る、「元に戻す」で元の日付の見出しに戻る、オフラインで戻す→復帰で送信。
 - [ ] 実装 → 全テスト・tsc・eslint・build PASS → コミット
+
+### Task 5: パスキー（Face ID）でのログイン
+**Files:** Modify `src/db/schema.ts`（`passkeys`）＋マイグレーション, `src/lib/auth.ts`（チャレンジ Cookie の署名と検証）, `src/proxy.ts`（必要なら）, `src/app/login/page.tsx`, `src/home/HeaderMenu.tsx`, `src/home/HomeShell.tsx`（登録の案内）, `src/copy/ja.ts`, `.env.example`（`APP_ORIGIN`）, `README.md`; Create `src/passkeys/*.ts`, `src/app/api/passkeys/{register,login}/{options,verify}/route.ts`; Test `tests/api/passkeys.test.ts`, `tests/e2e/passkey.spec.ts`
+**Spec:** §6
+- e2e は Chromium の仮想認証器（CDP `WebAuthn.enable` ＋ `WebAuthn.addVirtualAuthenticator`、`isUserVerified: true`, `hasResidentKey: true`）で、パスワードでログイン → 登録 → ログアウト → 「Face IDで入る」でホームに入れる、を通す。
+- API テスト：未ログインで register が401、チャレンジ Cookie なし／期限切れ／別の値で verify が失敗、login/verify の失敗が401、成功で session Cookie。
+- [ ] 失敗するテスト → 実装 → 全テスト・tsc・eslint・build PASS → コミット

@@ -72,3 +72,17 @@
 ## 作らないもの
 - AIによる傾向の分析（Plan 4）
 - 履歴画面からの編集（戻すだけ）
+
+## 6. パスキー（Face ID / Touch ID）でのログイン（本人の希望で追加）
+- 方式：WebAuthn のパスキー。ライブラリは `@simplewebauthn/server` と `@simplewebauthn/browser`（暗号の自作はしない）。パスワードでのログインは予備として残す。
+- 保存：`passkeys` テーブル（`id` = credential ID の base64url・主キー、`public_key` base64url テキスト、`counter` int、`transports` カンマ区切りテキスト、`name` テキスト、`created_at`、`last_used_at`）。
+- チャレンジ：DBに置かず、`SESSION_SECRET` で署名した5分間有効の HttpOnly Cookie（`pk_chal`）に入れる。使ったら消す。
+- RP：RP ID は環境変数 `APP_ORIGIN`（例 `https://atodeyaro-memo.vercel.app`）のホスト名。未設定ならリクエストの Origin（開発・テスト用）。RP名は「あとでやろメモ」。userVerification は required、residentKey は required（ユーザー名なしで選べるように）。
+- API：
+  - `POST /api/passkeys/register/options`（ログイン済みのみ）→ 登録オプション。既存のパスキーは excludeCredentials に入れる。
+  - `POST /api/passkeys/register/verify`（ログイン済みのみ）→ 保存して `{ok:true}`。
+  - `POST /api/passkeys/login/options`（未ログインでも可）→ 認証オプション（allowCredentials は空＝端末に任せる）。
+  - `POST /api/passkeys/login/verify` → 成功ならパスワードと同じ `session` Cookie を発行、counter と last_used_at を更新。失敗は401。
+- ログイン画面：`PublicKeyCredential` が使えるときだけ「Face IDで入る」（主ボタン、Mac では「Touch IDで入る」でなく共通の「パスキーで入る」を出す判断は実装時に。文言は端末判定せず「Face ID / Touch ID で入る」でもよい）を一番上に置き、その下に「パスワードで入る」を開く形にする。パスワード欄は `autocomplete="current-password webauthn"` とし、iPhone のキーボード上にパスキーの候補が出るようにする（conditional UI）。キャンセルされたら何も表示しない。失敗したら「うまくいかなかった。パスワードで入って」。
+- 登録の導線：パスワードでログインした直後、ホームの上に1回だけ「次からFace IDで入れるようにする？」（「する」「あとで」）。「…」メニューにも「Face IDを登録」。登録できたら「登録した。次からFace IDで入れる」。
+- 削除や複数端末の管理画面は今回は作らない（設定画面と一緒に Plan 4）。
