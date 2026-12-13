@@ -89,6 +89,20 @@ describe("outbox", () => {
     expect(pending(s)).toEqual([]);
   });
 
+  test("送信中に後ろの操作が取り消されたら、それは送らない", async () => {
+    const s = fakeStorage();
+    enqueue(done("a"), s);
+    enqueue(create("消される", "kc"), s);
+    const sent: OutboxOp[] = [];
+    const left = await flush(async (op) => {
+      sent.push(op);
+      if (op.kind === "status") removeOp(pending(s)[1], s); // user cancels the queued create meanwhile
+      return true;
+    }, s);
+    expect(sent.map((o) => o.kind)).toEqual(["status"]);
+    expect(left).toBe(0);
+  });
+
   test("applyPending は done の操作を一覧から除き、create を末尾に足す", () => {
     const list = [memo("a", 1000), memo("b", 2000)];
     const out = applyPending(list, [done("a"), create("新しい", "k1")]);

@@ -85,6 +85,8 @@ export async function flush(
   storage: Storage | undefined = defaultStorage(),
 ): Promise<number> {
   for (const op of pending(storage)) {
+    // Skip entries cancelled or already removed while an earlier one was in flight.
+    if (op.uid && !pending(storage).some((p) => p.uid === op.uid)) continue;
     let ok = false;
     try {
       ok = await send(op);
