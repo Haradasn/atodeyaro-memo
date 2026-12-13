@@ -694,13 +694,6 @@ button {
   margin: 0;
 }
 
-.sheet-h {
-  margin: 0 0 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-sub);
-}
-
 .sheet-reason {
   margin: 0 0 8px;
 }
@@ -748,6 +741,21 @@ button {
 .sheet-chip[aria-pressed="true"] {
   border-color: var(--action);
   background: color-mix(in srgb, var(--action) 18%, transparent);
+}
+
+.sheet-title-wrap {
+  position: relative;
+}
+
+/* The release line floats under the title so focusing it never shifts the layout. */
+.sheet-title-wrap .prop-release {
+  position: absolute;
+  top: 100%;
+  left: 8px;
+  z-index: 1;
+  margin-top: -8px;
+  padding-right: 8px;
+  background: var(--bg);
 }
 
 .sheet-rank {
@@ -877,7 +885,7 @@ button {
 
 .prop-chips-col {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .prop-date {

@@ -156,7 +156,8 @@ test("項目カードは同時に1つだけ開き、選ぶと保存して閉じ�
   await sheet(page).getByLabel("締め切りの日").fill(day);
   await expect(sheet(page)).toContainText("締め切りまで5日");
   await expect(rowOf(page, "期限つきにする")).toContainText("締め切りまで5日");
-  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "false"); // saved and closed
+  await sheet(page).getByLabel("締め切りの日").blur(); // the row closes when the date field is left
+  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "false");
   await expect(rowBtn(page, "締め切り")).toContainText(/\d{1,2}\/\d{1,2}\([日月火水木金土]\)/);
 
   await rowBtn(page, "作業量").click();
@@ -205,6 +206,31 @@ test("手で直した項目には印が付き、「AIに任せる」で外れる
   await expect(sheet(page).getByRole("button", { name: "AIに任せる" })).toBeVisible();
   await input.blur();
   await expect(sheet(page).getByRole("button", { name: "AIに任せる" })).toHaveCount(0);
+
+  await input.focus();
+  const res2 = page.waitForResponse((r) => r.url().includes("/api/memos/") && r.request().method() === "PATCH");
+  await sheet(page).getByRole("button", { name: "AIに任せる" }).click();
+  expect((await res2).request().postDataJSON()).toEqual({ release: ["title"] });
+});
+
+test("締め切りの日付は変えるたびに保存し、行は日付欄を離れるまで開いたまま", async ({ page }) => {
+  await seed(page, ["日付を直す"]);
+  await page.goto("/");
+  await rowOf(page, "日付を直す").locator(".row-main").click();
+  const day = (n: number) =>
+    page.evaluate((k) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date(Date.now() + k * 86_400_000)), n);
+  await rowBtn(page, "締め切り").click();
+  const date = sheet(page).getByLabel("締め切りの日");
+  await date.fill(await day(3));
+  await expect(sheet(page)).toContainText("締め切りまで3日");
+  await date.fill(await day(6));
+  await expect(sheet(page)).toContainText("締め切りまで6日");
+  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "true");
+  await expect(date).toBeVisible();
+  await date.blur();
+  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "false");
+  const { memos } = await (await page.request.get("/api/memos")).json();
+  expect(memos[0].deadline).toContain(await day(6));
 });
 
 test("「完了」で一覧から消え、「元に戻す」が出る。戻すと一覧に戻る", async ({ page }) => {

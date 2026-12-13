@@ -36,7 +36,7 @@ export function PropertyCard({ memo, patch }: Props) {
 
   function renderRow(row: Row, label: string, value: string, empty: boolean, body: React.ReactNode) {
     const isOpen = open === row;
-    const edited = memo.userEdited.includes(row as EditableField);
+    const edited = memo.userEdited.includes(row);
     return (
       <div className="prop-row">
         <button
@@ -58,7 +58,7 @@ export function PropertyCard({ memo, patch }: Props) {
         {isOpen && (
           <div className="prop-body" id={`prop-${row}`}>
             {body}
-            {edited && <LeaveToAi field={row as EditableField} patch={patch} />}
+            {edited && <LeaveToAi field={row} patch={patch} />}
           </div>
         )}
       </div>
@@ -79,10 +79,12 @@ export function PropertyCard({ memo, patch }: Props) {
             aria-label={copy.deadlineDate}
             value={memo.deadline ? tokyoDate(memo.deadline) : ""}
             onChange={(e) => {
+              // saves on every change but stays open: typing passes through partial dates; the row closes on blur
               const v = e.target.value;
-              if (v) choose({ deadline: `${v}T23:59:00+09:00` });
-              else if (memo.deadline) choose({ deadline: null });
+              if (v) void patch({ deadline: `${v}T23:59:00+09:00` });
+              else if (memo.deadline) void patch({ deadline: null });
             }}
+            onBlur={() => setOpen((cur) => (cur === "deadline" ? null : cur))}
           />
           {memo.deadline && (
             <button type="button" className="prop-text-btn" onClick={() => choose({ deadline: null })}>

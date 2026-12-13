@@ -179,29 +179,39 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
         </div>
 
         <div className="sheet-body">
-          <input
-            className="sheet-title"
-            aria-label={copy.sheetTitle}
-            value={draft ?? title}
-            maxLength={TITLE_MAX}
-            enterKeyHint="done"
-            onChange={(e) => setDraft(e.target.value)}
-            onFocus={() => setTitleFocused(true)}
-            onBlur={() => {
-              setTitleFocused(false);
-              void commitTitle();
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return; // an IME confirmation, not a save
-              if (e.key === "Enter") e.currentTarget.blur();
-              else if (e.key === "Escape" && draft !== null) {
-                e.preventDefault(); // cancels the edit, not the sheet
-                setDraft(null);
-              }
-            }}
-          />
-
-          {titleFocused && memo.userEdited.includes("title") && <LeaveToAi field="title" patch={patch} keepFocus />}
+          <div className="sheet-title-wrap">
+            <input
+              className="sheet-title"
+              aria-label={copy.sheetTitle}
+              value={draft ?? title}
+              maxLength={TITLE_MAX}
+              enterKeyHint="done"
+              onChange={(e) => setDraft(e.target.value)}
+              onFocus={() => setTitleFocused(true)}
+              onBlur={() => {
+                setTitleFocused(false);
+                void commitTitle();
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return; // an IME confirmation, not a save
+                if (e.key === "Enter") e.currentTarget.blur();
+                else if (e.key === "Escape" && draft !== null) {
+                  e.preventDefault(); // cancels the edit, not the sheet
+                  setDraft(null);
+                }
+              }}
+            />
+            {titleFocused && memo.userEdited.includes("title") && (
+              <LeaveToAi
+                field="title"
+                patch={(body) => {
+                  setDraft(null);
+                  return patch(body);
+                }}
+                keepFocus
+              />
+            )}
+          </div>
 
           <blockquote className="sheet-quote" aria-label={copy.sheetOriginal}>
             {memo.rawText}
