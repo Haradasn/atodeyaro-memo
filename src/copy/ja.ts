@@ -11,6 +11,7 @@ export const copy = {
   history: "終わったもの",
   historyBack: "戻る",
   historyRestore: "戻す",
+  historyRestoreLabel: (t: string) => `${t}を戻す`,
   historyRestored: "戻した",
   historySearch: "終わったものを探す",
   historySearchClear: "検索を消す",

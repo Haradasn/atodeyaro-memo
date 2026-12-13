@@ -180,7 +180,7 @@ test("行を開くと元の発言とメモした日時が出る（編集シー�
   }));
   await page.goto("/history");
   await expect(page.getByText("これが元の発言です")).toHaveCount(0);
-  await page.locator("[data-hrow]").getByRole("button", { name: /短い題/ }).click();
+  await page.locator("[data-hrow] .hrow-main").click();
   await expect(page.getByText("これが元の発言です")).toBeVisible();
   await expect(page.getByText("メモした日時")).toBeVisible();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -265,6 +265,84 @@ test("50件を超えると「もっと前を見る」で次を読み、最後に
   await expect(page.locator("[data-hrow]")).toHaveCount(55);
   await expect(page.getByText("ここまで")).toBeVisible();
   await expect(page.getByRole("button", { name: "もっと前を見る" })).toHaveCount(0);
+
+  // A refresh in the background replaces the first page only; the older rows already read stay.
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForTimeout(500);
+  await expect(page.locator("[data-hrow]")).toHaveCount(55);
+  await expect(page.getByText("ここまで")).toBeVisible();
+});
+
+test("検索を変えている間は前の行が薄く残り（骨組みには戻らない）、答えで入れ替わる", async ({ page }) => {
+  await page.route("**/api/history*", async (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q");
+    if (q) await new Promise((r) => setTimeout(r, 800));
+    await route.fulfill({ json: { items: [item({ title: q ? "新しい答え" : "前の行" })], nextCursor: null, stats: stats({ done: 1 }) } });
+  });
+  await page.goto("/history");
+  await expect(page.getByText("前の行")).toBeVisible();
+  await page.getByRole("searchbox").fill("あ");
+  await expect(page.locator(".hlist")).toHaveAttribute("aria-busy", "true");
+  await expect(page.getByText("前の行")).toBeVisible();
+  await expect(page.locator(".hskel")).toHaveCount(0);
+  await expect(page.getByText("新しい答え")).toBeVisible();
+  await expect(page.locator(".hlist")).toHaveAttribute("aria-busy", "false");
+});
+
+test("開いた瞬間に履歴画面が、ホームで書いた送信待ちのメモを消さない", async ({ page }) => {
+  const text = `送信待ち${Date.now()}`;
+  await page.goto("/");
+  await page.route("**/api/**", (route) => route.abort());
+  await page.getByPlaceholder("メモする…").fill(text);
+  await page.getByPlaceholder("メモする…").press("Enter");
+  await expect(page.getByText(text)).toBeVisible();
+  await page.unroute("**/api/**");
+  await page.goto("/history"); // still "offline" as far as the outbox knows: it is sent from here
+  await expect.poll(() => serverOpenTexts(page)).toContain(text);
+  await page.goto("/");
+  await expect(page.getByText(text)).toBeVisible();
+});
+
+test("送信中に「戻す」→「元に戻す」しても、両方送られて最後の状態になる", async ({ page }) => {
+  const text = `往復${Date.now()}`;
+  const seeded = await seedClosed(page, text, "done");
+  await page.goto("/history");
+  const row = page.locator("[data-hrow]", { hasText: text });
+  await expect(row).toBeVisible();
+  let first = true;
+  await page.route("**/api/memos/*", async (route) => {
+    if (route.request().method() === "PATCH" && first) {
+      first = false;
+      await new Promise((r) => setTimeout(r, 800));
+    }
+    await route.continue();
+  });
+  await row.locator(".hrow-restore").click();
+  await page.getByRole("button", { name: "元に戻す" }).click();
+  await expect(row).toBeVisible();
+  await expect
+    .poll(async () => {
+      const { items } = await (await page.request.get(`/api/history?q=${encodeURIComponent(text)}`)).json();
+      return items[0]?.closedAt;
+    })
+    .toBe(seeded.closedAt);
+  expect(await serverOpenTexts(page)).not.toContain(text);
+});
+
+test("「戻す」を続けて2回押しても送るのは1回", async ({ page }) => {
+  const text = `二度押し${Date.now()}`;
+  await seedClosed(page, text, "done");
+  const patches: string[] = [];
+  page.on("request", (r) => r.method() === "PATCH" && patches.push(r.url()));
+  await page.goto("/history");
+  const btn = page.locator("[data-hrow]", { hasText: text }).locator(".hrow-restore");
+  await expect(btn).toBeVisible();
+  await btn.evaluate((el) => {
+    (el as HTMLButtonElement).click();
+    (el as HTMLButtonElement).click();
+  });
+  await expect.poll(() => serverOpenTexts(page)).toContain(text);
+  expect(patches).toHaveLength(1);
 });
 
 test("次の読み込みに失敗したら「読み込めなかった。もう一度」で再試行できる", async ({ page }) => {
@@ -306,7 +384,7 @@ test("「戻す」で行が消えてまとめが減り、ホームに戻って�
   const row = page.locator("[data-hrow]", { hasText: text }).first();
   await expect(row).toBeVisible();
   const before = Number(await page.locator(".hstats-num").innerText());
-  await row.getByRole("button", { name: "戻す", exact: true }).click();
+  await row.locator(".hrow-restore").click();
   await expect(page.locator("[data-hrow]", { hasText: text })).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "戻した" })).toBeVisible();
   await expect(page.locator(".hstats-num")).toHaveText(String(before - 1));
@@ -327,7 +405,7 @@ test("「元に戻す」で元の日付の見出しの下に戻り、まとめ�
   const heading = await row.locator("xpath=ancestor::section[1]").locator(".hday-head").innerText();
   const statsBefore = await page.getByTestId("week-stats").innerText();
 
-  await row.getByRole("button", { name: "戻す", exact: true }).click();
+  await row.locator(".hrow-restore").click();
   await expect(page.locator("[data-hrow]", { hasText: older })).toHaveCount(0);
   await expect.poll(() => serverOpenTexts(page)).toContain(older);
   await page.getByRole("button", { name: "元に戻す" }).click();
@@ -351,7 +429,7 @@ test("オフラインで戻す → 復帰で送られる", async ({ page }) => {
   await expect(row).toBeVisible();
 
   await page.route("**/api/**", (route) => route.abort());
-  await row.getByRole("button", { name: "戻す", exact: true }).click();
+  await row.locator(".hrow-restore").click();
   await expect(page.locator("[data-hrow]", { hasText: text })).toHaveCount(0);
   expect(await serverOpenTexts(page)).not.toContain(text);
 

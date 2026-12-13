@@ -9,7 +9,7 @@ import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { MemoSheet } from "./MemoSheet";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
-import { PERMANENT, patchStatus } from "./sendStatus";
+import { PERMANENT, requestOp } from "./sendStatus";
 import { UndoToast } from "./UndoToast";
 
 const UNDO_MS = 5000;
@@ -157,14 +157,7 @@ export function HomeShell() {
     }
 
     async function sendOp(op: OutboxOp): Promise<boolean> {
-      const res =
-        op.kind === "create"
-          ? await fetch("/api/memos", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ text: op.text, source: "web", idempotencyKey: op.idempotencyKey }),
-            })
-          : await patchStatus(op);
+      const res = await requestOp(op);
       if (res.status === 401) {
         toLogin();
         return false;

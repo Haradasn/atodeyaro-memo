@@ -1332,3 +1332,20 @@ button {
     animation: none;
   }
 }
+
+.hlist-busy {
+  opacity: 0.5;
+}
+
+.hrow-fold {
+  pointer-events: none;
+}
+
+.history-back:focus-visible,
+.hrow-main:focus-visible,
+.hrow-restore:focus-visible,
+.hmore:focus-visible,
+.hsearch-clear:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
