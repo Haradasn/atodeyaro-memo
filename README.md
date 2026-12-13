@@ -1,36 +1,70 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# あとでやろメモ
 
-## Getting Started
+思いついたことを音声や文字で素早く書き留め、あとで見返して片づけるための個人用のメモ・ToDo アプリです。
+Next.js の PWA として動き、iPhone のショートカットから音声を送って保存します。
 
-First, run the development server:
+## デプロイ
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Haradasn/atodeyaro-memo&env=DATABASE_URL,APP_PASSWORD,SESSION_SECRET,API_TOKEN)
+
+ボタンから Vercel にプロジェクトを作るときに、下の環境変数の入力を求められます。
+
+### 環境変数
+
+| 名前 | 内容 |
+| --- | --- |
+| `DATABASE_URL` | Postgres の接続文字列。本番は Neon を使います。ローカルで試すだけなら `pglite:memory`（メモリ上の一時的なDB。再起動すると消えます） |
+| `APP_PASSWORD` | Web 画面にログインするときのパスワード |
+| `SESSION_SECRET` | ログインの Cookie に署名する秘密の文字列。長いランダムな値を使います |
+| `API_TOKEN` | ショートカットから API を呼ぶための Bearer トークン |
+
+- ログインを全て無効にするには `SESSION_SECRET` を別の値に変えます。変えると、既存の Cookie はすべて使えなくなります。
+- `API_TOKEN` を変えたら、ショートカットに入れた値も書き換えてください。
+
+### Neon の用意
+
+1. Vercel のプロジェクトで Marketplace から Neon を追加する（または neon.tech でデータベースを作る）。
+2. 接続文字列を `DATABASE_URL` に設定する。
+3. テーブルを作る。手元で次を実行します。
+
+   ```bash
+   DATABASE_URL='postgres://...' npm run db:migrate
+   ```
+
+## ローカルで動かす
 
 ```bash
+npm install
+cp .env.example .env.local   # DATABASE_URL=pglite:memory のままでも動きます
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## ホーム画面への追加（iPhone）
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+ログインの Cookie は HTTPS でだけ送られるので、デプロイした HTTPS の URL を Safari で開いてください。
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Safari で `{BASE_URL}` を開き、`APP_PASSWORD` でログインする。
+2. 共有ボタン → 「ホーム画面に追加」。
+3. ホーム画面のアイコンから開く。
 
-## Learn More
+## ショートカット
 
-To learn more about Next.js, take a look at the following resources:
+iPhone のショートカットから音声を送る手順は [docs/shortcut.md](docs/shortcut.md) にあります。
+送信に失敗したときは端末内の未送信ファイルに残し、次回の起動時に同じキーで再送します。
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 性能
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- 目標: `POST /api/memos` の応答時間が p95 で 500ms 以内
+- 計測方法: `BASE_URL=https://... API_TOKEN=... npx tsx scripts/measure-capture.ts`（20回送信し、作ったメモは `dropped` にして片づけます）
+- 結果: 計測待ち（デプロイ後に計測して記録します）
 
-## Deploy on Vercel
+## スクリプト
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| コマンド | 内容 |
+| --- | --- |
+| `npm run dev` | 開発サーバー |
+| `npm run build` | 本番ビルド |
+| `npm test` | 単体テスト |
+| `npm run e2e` | ブラウザでのテスト |
+| `npm run db:generate` | マイグレーションの生成 |
+| `npm run db:migrate` | マイグレーションの適用 |
