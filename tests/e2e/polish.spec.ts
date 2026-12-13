@@ -42,7 +42,8 @@ test("やらない：シートのボタンと、取り下げ後のトースト",
   await addMemo(page, "取り下げる");
   await page.goto("/");
   await page.locator("[data-memo-row]", { hasText: "取り下げる" }).locator(".row-main").click();
-  await page.getByRole("dialog").getByRole("button", { name: "やらない" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "そのほか" }).click();
+  await page.getByRole("dialog").getByRole("menuitem", { name: "やらない" }).click();
   await expect(page.getByRole("status").filter({ hasText: "やらないことにした" })).toBeVisible();
   await expect(page.getByText("やめ")).toHaveCount(0);
 });
