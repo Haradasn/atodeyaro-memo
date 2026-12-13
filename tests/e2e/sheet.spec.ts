@@ -28,8 +28,18 @@ async function seed(page: Page, texts: string[]) {
 const sheet = (page: Page) => page.getByRole("dialog", { name: "メモの詳細" });
 const rowOf = (page: Page, raw: string) => page.locator("[data-memo-row]").filter({ hasText: raw });
 
+/** Waits until the fake organizer has nothing running, so a late write from an earlier test cannot hit the reset. */
+async function settled(page: Page) {
+  await expect
+    .poll(async () => ((await (await page.request.get("/api/memos")).json()).memos as { organizeStatus: string }[]).filter((m) => m.organizeStatus === "pending").length, {
+      timeout: 20000,
+    })
+    .toBe(0);
+}
+
 test.beforeEach(async ({ page }) => {
   await login(page);
+  await settled(page);
   await resetMemos(page);
 });
 
@@ -164,10 +174,26 @@ test("タイトルを直している途中で外側をタップして閉じ、�
   await seed(page, ["閉じながら編集"]);
   await page.goto("/");
   await rowOf(page, "閉じながら編集").locator(".row-main").click();
-  await page.route("**/api/memos/*", (route) => route.abort());
+  // the failure comes after the sheet is gone
+  await page.route("**/api/memos/*", async (route) => {
+    await new Promise((r) => setTimeout(r, 400));
+    await route.abort();
+  });
   await sheet(page).getByRole("textbox", { name: "タイトル" }).fill("送れない題");
   await page.mouse.click(180, 20);
   await expect(sheet(page)).toHaveCount(0);
   await expect(page.locator(".toast[role=alert]")).toContainText("つながってからもう一度");
   await expect(page.locator("[data-memo-title]")).toHaveText(titleOf("閉じながら編集"));
+});
+
+test("タイトルを直してすぐ作業量チップを1回タップすると、両方保存される", async ({ page }) => {
+  await seed(page, ["続けて編集"]);
+  await page.goto("/");
+  await rowOf(page, "続けて編集").locator(".row-main").click();
+  await sheet(page).getByRole("textbox", { name: "タイトル" }).fill("続けた題");
+  await sheet(page).getByRole("button", { name: "3時間", exact: true }).click(); // the tap blurs the title first
+  await expect(sheet(page).getByRole("button", { name: "3時間", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("[data-memo-title]")).toHaveText("続けた題");
+  const { memos } = await (await page.request.get("/api/memos")).json();
+  expect(memos[0]).toMatchObject({ title: "続けた題", effortMinutes: 180 });
 });

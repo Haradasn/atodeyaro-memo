@@ -47,8 +47,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<string | null>(null); // the title while it is being edited
   const [note, setNote] = useState<string | null>(null);
-  const [inflight, setInflight] = useState(0);
-  const busy = inflight > 0;
+  const queue = useRef<Promise<unknown>>(Promise.resolve()); // requests go out one at a time, in the order they were made
   const mounted = useRef(true);
   const noteTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [dy, setDy] = useState(0);
@@ -67,9 +66,8 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   const close = () => dialog.current?.close();
 
   /** Edits and moves are online-only: on any failure nothing changes and the sheet says so. */
-  async function send(path: string, init: { method: string; body: object }): Promise<boolean> {
+  async function sendNow(path: string, init: { method: string; body: object }): Promise<boolean> {
     setNote(null);
-    setInflight((n) => n + 1);
     try {
       const res = await fetch(`/api/memos/${memo.id}${path}`, {
         method: init.method,
@@ -90,9 +88,14 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
         noteTimer.current = setTimeout(() => setNote(null), NOTE_MS);
       } else onFailed(); // dismissed while the request was out: say so on the page
       return false;
-    } finally {
-      if (mounted.current) setInflight((n) => n - 1);
     }
+  }
+
+  /** Requests are serialized: each waits for the one before it, so results apply in the order they were asked. */
+  function send(path: string, init: { method: string; body: object }): Promise<boolean> {
+    const run = queue.current.then(() => sendNow(path, init));
+    queue.current = run;
+    return run;
   }
 
   const patch = (body: object) => send("", { method: "PATCH", body });
@@ -157,7 +160,6 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
             aria-label={copy.sheetTitle}
             value={draft ?? title}
             maxLength={TITLE_MAX}
-            disabled={busy}
             enterKeyHint="done"
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => void commitTitle()}
@@ -184,10 +186,10 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
             <h2 className="sheet-h">{copy.sheetReason}</h2>
             {memo.priorityReason && <p className="sheet-reason">{memo.priorityReason}</p>}
             <div className="sheet-moves">
-              <button type="button" className="sheet-btn" disabled={!canUp || busy} onClick={() => void move("up")}>
+              <button type="button" className="sheet-btn" disabled={!canUp} onClick={() => void move("up")}>
                 {copy.moveUp}
               </button>
-              <button type="button" className="sheet-btn" disabled={!canDown || busy} onClick={() => void move("down")}>
+              <button type="button" className="sheet-btn" disabled={!canDown} onClick={() => void move("down")}>
                 {copy.moveDown}
               </button>
             </div>
@@ -204,8 +206,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
                 <input
                   type="date"
                   value={memo.deadline ? tokyoDate(memo.deadline) : ""}
-                  disabled={busy}
-                  onChange={(e) => {
+                        onChange={(e) => {
                     const v = e.target.value;
                     if (v) void patch({ deadline: `${v}T23:59:00+09:00` });
                     else if (memo.deadline) void patch({ deadline: null });
@@ -213,7 +214,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
                 />
               </label>
               {memo.deadline && (
-                <button type="button" className="sheet-btn" disabled={busy} onClick={() => void patch({ deadline: null })}>
+                <button type="button" className="sheet-btn" onClick={() => void patch({ deadline: null })}>
                   {copy.clearDeadline}
                 </button>
               )}
@@ -226,8 +227,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
                   type="button"
                   className="sheet-chip"
                   aria-pressed={memo.effortMinutes === minutes}
-                  disabled={busy}
-                  onClick={() => void patch({ effortMinutes: memo.effortMinutes === minutes ? null : minutes })}
+                        onClick={() => void patch({ effortMinutes: memo.effortMinutes === minutes ? null : minutes })}
                 >
                   {label}
                 </button>
@@ -241,8 +241,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
                   type="button"
                   className="sheet-chip"
                   aria-pressed={category === name}
-                  disabled={busy}
-                  onClick={() => {
+                        onClick={() => {
                     if (category !== name) void patch({ category: name });
                   }}
                 >
@@ -281,7 +280,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
             {copy.drop}
           </button>
           {pinned && (
-            <button type="button" className="sheet-btn" disabled={busy} onClick={() => void patch({ pinned: false })}>
+            <button type="button" className="sheet-btn" onClick={() => void patch({ pinned: false })}>
               {copy.unpin}
             </button>
           )}
