@@ -105,12 +105,49 @@ test("完了の丸は塗られてチェックが上に描かれ、完了はす�
 test("動きを減らす設定では丸は塗られず、すぐ消える", async ({ page }) => {
   await addMemo(page, "静か");
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    const w = window as unknown as { __filled: boolean };
+    w.__filled = false;
+    new MutationObserver(() => {
+      if (document.querySelector(".row-circle-done")) w.__filled = true;
+    }).observe(document, { childList: true, subtree: true, attributes: true });
+  });
   await page.goto("/");
-  const row = page.locator("[data-memo-row]", { hasText: "静か" });
-  await row.getByRole("button", { name: "完了" }).click();
+  await page.locator("[data-memo-row]", { hasText: "静か" }).getByRole("button", { name: "完了" }).click();
   await expect(page.getByRole("button", { name: "元に戻す" })).toBeVisible();
-  await expect(page.locator(".row-circle-done")).toHaveCount(0);
-  await expect(page.getByText("静か")).toHaveCount(0, { timeout: 100 });
+  await expect(page.getByText("静か")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __filled: boolean }).__filled)).toBe(false);
+});
+
+test("丸をタップした直後の左スワイプは無視され、状態の送信は完了の1回だけ", async ({ page }) => {
+  await addMemo(page, "二重");
+  const sent: string[] = [];
+  await page.route("**/api/memos/*", (route) => {
+    if (route.request().method() === "PATCH") sent.push(route.request().postData() ?? "");
+    return route.continue();
+  });
+  await page.goto("/");
+  const row = page.locator("[data-memo-row]", { hasText: "二重" });
+  await row.getByRole("button", { name: "完了" }).click();
+  await row.locator(".row-body").evaluate((el) => {
+    const mk = (type: string, x: number) =>
+      el.dispatchEvent(
+        new TouchEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          touches: type === "touchend" ? [] : [new Touch({ identifier: 1, target: el, clientX: x, clientY: 50 })],
+          changedTouches: [new Touch({ identifier: 1, target: el, clientX: x, clientY: 50 })],
+        }),
+      );
+    mk("touchstart", 300);
+    mk("touchmove", 170);
+    mk("touchmove", 40);
+    mk("touchend", 40);
+  });
+  await expect(page.getByText("二重")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "完了" })).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(sent).toEqual(['{"status":"done"}']);
 });
 
 test("ダークでも派生トークンが効く（背景・文字・--text-sub が変わる）", async ({ page }) => {

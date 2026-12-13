@@ -32,6 +32,10 @@ export function MemoRow({ memo, rank, onDone, onComplete, completing = false, on
 
   function onTouchStart(e: React.TouchEvent) {
     swiped.current = false;
+    if (completing) {
+      drag.current = null; // already completed: nothing to swipe
+      return;
+    }
     const t = e.touches[0];
     // Leave the screen edges to the OS back gesture.
     if (t.clientX < EDGE_PX || t.clientX > window.innerWidth - EDGE_PX) {

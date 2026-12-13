@@ -99,6 +99,8 @@ export function HomeShell() {
   const cancelledCreates = useRef(new Map<string, "done" | "dropped">()); // creates cancelled while their POST was in flight
   const sync = useRef<() => void>(() => {});
   const leavingRef = useRef(false);
+  const fadingIds = useRef(new Set<string>()); // completed from the circle, still drawn for a moment: no second status
+  const fadeTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
 
@@ -272,6 +274,7 @@ export function HomeShell() {
       clearTimeout(undoTimer.current);
       clearTimeout(savedTimer.current);
       clearTimeout(noticeTimer.current);
+      fadeTimers.current.forEach(clearTimeout);
     },
     [],
   );
@@ -319,6 +322,7 @@ export function HomeShell() {
   }, []);
 
   function leave(memo: MemoDTO, status: "done" | "dropped") {
+    if (fadingIds.current.has(memo.id)) return; // already completed; a swipe on the fading row must not add a second op
     if (memo.id.startsWith(PENDING_PREFIX)) {
       const create = createOpOf(memo);
       removeOp(create); // cancels it if it is still waiting
@@ -349,8 +353,14 @@ export function HomeShell() {
   function complete(memo: MemoDTO) {
     leave(memo, "done"); // queued at once; only the removal is delayed
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    fadingIds.current.add(memo.id);
     setFading((cur) => [...cur.filter((m) => m.id !== memo.id), memo]);
-    setTimeout(() => setFading((cur) => cur.filter((m) => m.id !== memo.id)), CHECK_MS);
+    const timer = setTimeout(() => {
+      fadeTimers.current.delete(timer);
+      fadingIds.current.delete(memo.id);
+      setFading((cur) => cur.filter((m) => m.id !== memo.id));
+    }, CHECK_MS);
+    fadeTimers.current.add(timer);
   }
 
   function undoLast() {
