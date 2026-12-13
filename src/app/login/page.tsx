@@ -71,7 +71,7 @@ export default function LoginPage() {
         >
           {copy.loginSubmit}
         </button>
-        <p role="alert" style={{ margin: 0, minHeight: "1.5em", color: "var(--deadline)" }}>
+        <p role="alert" style={{ margin: 0, minHeight: "1.5em", color: "var(--text)" }}>
           {message}
         </p>
       </form>

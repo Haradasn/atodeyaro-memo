@@ -132,3 +132,37 @@ test("最初の読み込みに失敗しても『いまは何もない』は出�
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByText("復帰後に出る")).toBeVisible();
 });
+
+test("入力欄は4000字まで。400が返ったら長すぎる旨のメッセージを出す", async ({ page }) => {
+  await page.goto("/");
+  const input = page.getByPlaceholder("メモする…");
+  await expect(input).toHaveAttribute("maxlength", "4000");
+  await page.route("**/api/memos", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 400, body: '{"error":"bad"}' }) : route.continue(),
+  );
+  await input.fill("あ");
+  await page.getByRole("button", { name: "送信" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "長すぎて送れない" })).toBeVisible();
+});
+
+test("POSTが返らないときは約8秒で端末の待ち行列に回り、キーは同じ", async ({ page }) => {
+  await page.goto("/");
+  await page.route("**/api/memos", (route) => (route.request().method() === "POST" ? new Promise(() => {}) : route.continue()));
+  await page.getByPlaceholder("メモする…").fill("返事が来ないメモ");
+  await page.getByRole("button", { name: "送信" }).click();
+  await expect(page.getByText("メモった。つながったら送る")).toBeVisible({ timeout: 15000 });
+  const queued = await page.evaluate(() => localStorage.getItem("atodeyaro:outbox:v1"));
+  expect(queued).toContain("返事が来ない");
+  expect(queued).toContain("idempotencyKey");
+});
+
+test("端末にコピーがあるとき、オフラインで開いても失敗の通知は出ない", async ({ page }) => {
+  await addMemo(page, "コピーあり");
+  await page.goto("/");
+  await expect(page.getByText("コピーあり")).toBeVisible();
+  await page.route("**/api/**", (route) => route.abort());
+  await page.reload();
+  await expect(page.getByText("コピーあり")).toBeVisible();
+  await page.waitForTimeout(1500);
+  expect(await page.getByText("うまくいかなかった").count()).toBe(0); // no retry: the notice would time out by itself
+});

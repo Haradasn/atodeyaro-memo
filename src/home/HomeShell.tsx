@@ -60,6 +60,7 @@ export function HomeShell() {
   const undoTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const gotServerList = useRef(false);
+  const haveList = useRef(false); // a list (device copy or server) is on screen
   const generation = useRef(0); // bumped by each local create/restore; a GET started earlier must not erase it
   const sending = useRef(new Set<string>()); // keys of creates whose POST is in flight
   const realIds = useRef(new Map<string, string>()); // idempotencyKey -> server id, for creates already sent
@@ -93,7 +94,10 @@ export function HomeShell() {
     // Device-only state: it cannot be read during render (the server render must match), so it is set here, before paint.
     /* eslint-disable react-hooks/set-state-in-effect */
     const cached = readCachedList();
-    if (cached) setBase((cur) => cur ?? cached);
+    if (cached) {
+      haveList.current = true;
+      setBase((cur) => cur ?? cached);
+    }
     setOps(pending());
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
@@ -184,6 +188,7 @@ export function HomeShell() {
             const { memos } = (await res.json()) as { memos: MemoDTO[] };
             if (cancelled) return;
             gotServerList.current = true;
+            haveList.current = true;
             attempts = 0;
             noticed = false;
             clearTimeout(retry);
@@ -193,7 +198,7 @@ export function HomeShell() {
           } catch {
             // Offline with a device copy is normal; only complain when there is nothing to show.
             if (!cancelled && !gotServerList.current) {
-              if (!noticed) showNotice(copy.actionFailed);
+              if (!noticed && !haveList.current) showNotice(copy.actionFailed);
               noticed = true;
               // keep trying (with backoff) until a server list has arrived
               clearTimeout(retry);
