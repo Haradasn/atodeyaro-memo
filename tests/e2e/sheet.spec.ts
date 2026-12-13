@@ -168,6 +168,6 @@ test("タイトルを直している途中で外側をタップして閉じ、�
   await sheet(page).getByRole("textbox", { name: "タイトル" }).fill("送れない題");
   await page.mouse.click(180, 20);
   await expect(sheet(page)).toHaveCount(0);
-  await expect(page.getByRole("alert")).toContainText("つながってからもう一度");
+  await expect(page.locator(".toast[role=alert]")).toContainText("つながってからもう一度");
   await expect(page.locator("[data-memo-title]")).toHaveText(titleOf("閉じながら編集"));
 });
