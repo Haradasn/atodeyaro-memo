@@ -4,7 +4,7 @@ const KEY = "atodeyaro:outbox:v1";
 
 /** `uid` is assigned by `enqueue`: it identifies one queued entry, so two identical actions never get mixed up. */
 export type OutboxOp =
-  | { kind: "status"; id: string; status: "open" | "done" | "dropped"; uid?: string }
+  | { kind: "status"; id: string; status: "open" | "done" | "dropped"; closedAt?: string; uid?: string }
   | { kind: "create"; text: string; idempotencyKey: string; uid?: string };
 
 export const PENDING_PREFIX = "pending:";

@@ -9,6 +9,7 @@ import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { MemoSheet } from "./MemoSheet";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
+import { PERMANENT, patchStatus } from "./sendStatus";
 import { UndoToast } from "./UndoToast";
 
 const UNDO_MS = 5000;
@@ -53,9 +54,6 @@ const bySortKey = (a: MemoDTO, b: MemoDTO) => a.sortKey - b.sortKey;
 
 const withMemo = (list: MemoDTO[], memo: MemoDTO) =>
   list.some((m) => m.id === memo.id) ? list : [...list, memo].sort(bySortKey);
-
-/** Server errors that mean "this will never work": retrying would only block the queue. */
-const PERMANENT = new Set([400, 404, 409, 422]);
 
 const createOpOf = (memo: MemoDTO): Extract<OutboxOp, { kind: "create" }> => ({
   kind: "create",
@@ -166,11 +164,7 @@ export function HomeShell() {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ text: op.text, source: "web", idempotencyKey: op.idempotencyKey }),
             })
-          : await fetch(`/api/memos/${op.id}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ status: op.status }),
-            });
+          : await patchStatus(op);
       if (res.status === 401) {
         toLogin();
         return false;

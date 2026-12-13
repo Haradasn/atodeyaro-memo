@@ -187,3 +187,13 @@ describe("clearOutbox", () => {
     expect(() => clearOutbox(undefined)).not.toThrow();
   });
 });
+
+describe("status op with closedAt", () => {
+  test("closedAt を持つ status 操作もそのまま積める", async () => {
+    const { enqueue, pending } = await import("@/home/outbox");
+    const data: Record<string, string> = {};
+    const s = { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v) } as unknown as Storage;
+    enqueue({ kind: "status", id: "x", status: "done", closedAt: "2026-12-10T03:00:00.000Z" }, s);
+    expect(pending(s)[0]).toMatchObject({ status: "done", closedAt: "2026-12-10T03:00:00.000Z" });
+  });
+});

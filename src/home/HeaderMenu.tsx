@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
+import { clearHistoryCache } from "@/history/cache";
 import { clearCachedList } from "./cache";
 import { setLoggingOut } from "./logoutState";
 import { clearOutbox, pending, type OutboxOp } from "./outbox";
@@ -76,6 +77,7 @@ export function HeaderMenu({ onFailed, onBusy }: { onFailed: () => void; onBusy:
       return;
     }
     clearCachedList();
+    clearHistoryCache();
     // Ops queued while the request was in flight were never confirmed: keep them, they send after the next login.
     if (pending().every((o) => confirmed.has(opKey(o)))) clearOutbox();
     window.location.replace("/login");
