@@ -27,3 +27,15 @@ export const copy = {
   logoutCancel: "やめておく",
   remaining: (n: number) => `残り${n}`,
 };
+
+export const reasonCopy = {
+  dueToday: "今日が締め切り",
+  overdue: (n: number) => `締め切りを${n}日過ぎてる`,
+  dueIn: (n: number) => `締め切りまで${n}日`,
+  memoToday: "今日メモした",
+  leftFor: (n: number) => `${n}日前から残ってる`,
+  effortMinutes: (n: number) => `作業${n}分`,
+  effortHours: (h: string) => `作業${h}時間`,
+  effortDays: (d: number) => `作業${d}日`,
+  join: "・",
+};
