@@ -27,6 +27,9 @@ export function setDbForTests(db: Db | null): void {
 
 async function createDb(): Promise<Db> {
   const url = process.env.DATABASE_URL ?? "";
+  if (url.startsWith("pglite:") && process.env.VERCEL) {
+    throw new Error("DATABASE_URL must be a real Postgres URL on Vercel (pglite: loses every memo)");
+  }
   if (url.startsWith("pglite:") || process.env.NODE_ENV === "test") return createTestDb();
   if (!url) throw new Error("DATABASE_URL is not set");
   const { neon } = await import("@neondatabase/serverless");

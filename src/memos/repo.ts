@@ -55,7 +55,7 @@ export async function createMemo(
 }
 
 export async function listOpenMemos(db: Db): Promise<MemoDTO[]> {
-  const rows = await db.select().from(memos).where(eq(memos.status, "open")).orderBy(asc(memos.sortKey));
+  const rows = await db.select().from(memos).where(eq(memos.status, "open")).orderBy(asc(memos.sortKey), asc(memos.createdAt), asc(memos.id));
   return rows.map(toDTO);
 }
 

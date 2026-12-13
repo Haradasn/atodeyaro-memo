@@ -35,3 +35,14 @@ test("存在しない id は null", async () => {
   expect(await setStatus(db, "00000000-0000-4000-8000-000000000000", "done")).toBeNull();
   expect(await setPlace(db, "00000000-0000-4000-8000-000000000000", "家")).toBeNull();
 });
+
+test("sortKey が同じでも、作成の古い順 → id 順で安定して並ぶ", async () => {
+  const { memos } = await import("@/db/schema");
+  const at = (s: string) => new Date(s);
+  await db.insert(memos).values([
+    { id: "00000000-0000-4000-8000-00000000000b", rawText: "late", source: "web", sortKey: 1000, createdAt: at("2026-12-13T00:00:02Z") },
+    { id: "00000000-0000-4000-8000-00000000000d", rawText: "tie-2", source: "web", sortKey: 1000, createdAt: at("2026-12-13T00:00:01Z") },
+    { id: "00000000-0000-4000-8000-00000000000c", rawText: "tie-1", source: "web", sortKey: 1000, createdAt: at("2026-12-13T00:00:01Z") },
+  ]);
+  expect((await listOpenMemos(db)).map((m) => m.rawText)).toEqual(["tie-1", "tie-2", "late"]);
+});
