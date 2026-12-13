@@ -187,3 +187,39 @@ test("options の取得中にボタンを押しても、1つの画面での取�
   expect(counts.length).toBeGreaterThan(0);
   for (const n of counts) expect(n).toBe(1);
 });
+
+test("4分たって options を取り直すと、待機中のオートフィルも新しいチャレンジでやり直す", async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __gets: { mediation?: string; challenge: string; signal?: AbortSignal }[] };
+    w.__gets = [];
+    const orig = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = (o) => {
+      const pk = o?.publicKey;
+      const bytes = new Uint8Array(pk!.challenge as ArrayBuffer);
+      w.__gets.push({ mediation: o?.mediation, challenge: btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), signal: o?.signal });
+      return orig(o);
+    };
+  });
+  await page.clock.install();
+  const issued: string[] = [];
+  page.on("response", async (res) => {
+    if (res.url().includes("/api/passkeys/login/options")) issued.push((await res.json()).challenge);
+  });
+  await page.goto("/login");
+  await page.getByRole("button", { name: "パスワードで入る" }).click();
+  await expect.poll(() => issued.length).toBe(1);
+  const gets = () =>
+    page.evaluate(() => (window as unknown as { __gets: { mediation?: string; challenge: string; signal?: AbortSignal }[] }).__gets.map((g) => ({ m: g.mediation, c: g.challenge, aborted: g.signal?.aborted })));
+  await expect.poll(async () => (await gets()).filter((g) => g.m === "conditional").length).toBeGreaterThan(0);
+
+  await page.clock.fastForward("05:00"); // past the 4 minute mark: the 60s timer renews the options
+  await expect.poll(() => issued.length).toBe(2);
+  await expect
+    .poll(async () => {
+      const cond = (await gets()).filter((g) => g.m === "conditional");
+      return cond[cond.length - 1]?.c;
+    })
+    .toBe(issued[1]);
+  const cond = (await gets()).filter((g) => g.m === "conditional");
+  expect(cond.some((g) => g.c === issued[0] && g.aborted)).toBe(true); // the old challenge's ceremony was ended
+});

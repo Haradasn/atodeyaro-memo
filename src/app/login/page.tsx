@@ -103,7 +103,12 @@ export default function LoginPage() {
     if (!supported) return;
     preloadPasskeyLib();
     const renew = async () => {
-      if (!loginCeremonyActive() && loginOptionsStale() && (await prefetchLoginOptions())) setEpoch((n) => n + 1);
+      if (loginCeremonyActive() || !loginOptionsStale()) return;
+      // Stop the pending autofill ceremony before the new challenge cookie can replace its challenge,
+      // then restart it on the new options (whether or not they could be fetched: no loop, the next renew is a minute away).
+      cancelPasskeyPrompt();
+      await prefetchLoginOptions();
+      setEpoch((n) => n + 1);
     };
     void renew();
     const onVisible = () => {
