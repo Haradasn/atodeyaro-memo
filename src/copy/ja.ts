@@ -1,7 +1,7 @@
 export const copy = {
-  appName: "あとでやろメモ",
   appNameA: "あとでやろ",
   appNameB: "メモ",
+  appName: "あとでやろメモ",
   appDescription: "声でメモして、あとでやる",
   saved: "メモった",
   savedOnDevice: "メモった。つながったら送る",
@@ -26,6 +26,8 @@ export const copy = {
   loginFailed: "うまくいかなかった。もう一度やってみて",
   loginTagline: "思いついたら言うだけ。順番は考えとく",
   loginShow: "表示",
+  loginShowLabel: "パスワードを表示",
+  loginHideLabel: "パスワードを隠す",
   loginHide: "隠す",
   loginBusy: "確認中…",
   loginTooMany: "何度かまちがえた。少し待ってからもう一度",

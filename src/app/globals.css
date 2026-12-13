@@ -818,12 +818,13 @@ button {
 .login {
   position: relative;
   min-height: 100dvh;
-  padding: calc(env(safe-area-inset-top) + 18dvh) max(24px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 48px)
+  padding: calc(env(safe-area-inset-top) + 12dvh) max(24px, env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 48px)
     max(24px, env(safe-area-inset-left));
 }
 
 .login-col {
   display: grid;
+  width: 100%;
   justify-items: center;
   max-width: 360px;
   margin: 0 auto;
@@ -942,6 +943,14 @@ button {
   opacity: 0.5;
 }
 
+/* Locked by a 429: keep the countdown readable. */
+.login-btn.is-locked:disabled {
+  opacity: 1;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
 .login-msg {
   margin: 0;
   min-height: 1.5em;
@@ -966,7 +975,7 @@ button {
     display: grid;
     align-content: center;
     padding-top: 0;
-    padding-bottom: 0;
+    padding-bottom: 64px;
   }
 }
 

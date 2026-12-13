@@ -2,27 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
+import { retryAfterSeconds } from "@/lib/retry-after";
 
 const UNLOCK_KEY = "atodeyaro:login-unlock";
 const DRAW_MS = 350;
+const MAX_WAIT_MS = 300_000;
 
 function reducedMotion() {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/** Seconds to wait from a Retry-After header (delta-seconds or HTTP-date): clamped to 1-300, 60 when absent or unreadable. */
-function retryAfterSeconds(header: string | null): number {
-  let s = NaN;
-  if (header) {
-    s = /^\d+$/.test(header.trim()) ? Number(header) : (Date.parse(header) - Date.now()) / 1000;
-  }
-  if (!Number.isFinite(s)) return 60;
-  return Math.min(300, Math.max(1, Math.ceil(s)));
-}
-
 function readUnlock(): number {
   try {
-    return Number(sessionStorage.getItem(UNLOCK_KEY)) || 0;
+    return Math.min(Number(sessionStorage.getItem(UNLOCK_KEY)) || 0, Date.now() + MAX_WAIT_MS);
   } catch {
     return 0;
   }
@@ -47,6 +39,8 @@ export default function LoginPage() {
   const [unlockAt, setUnlockAt] = useState(0);
   const [now, setNow] = useState(0);
   const input = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLDivElement>(null);
+  const msgRef = useRef<HTMLParagraphElement>(null);
 
   // A countdown from before a reload carries on.
   useEffect(() => {
@@ -70,11 +64,16 @@ export default function LoginPage() {
         setUnlockAt(0);
         setMessage((m) => (m === copy.loginTooMany ? null : m));
         writeUnlock(null);
+        setTimeout(() => input.current?.focus(), 0); // the field is enabled again on the next render
       }
     };
     const id = setInterval(tick, 250);
     return () => clearInterval(id);
   }, [unlockAt]);
+
+  useEffect(() => {
+    if (message) msgRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+  }, [message]);
 
   const waitSeconds = unlockAt ? Math.max(1, Math.ceil((unlockAt - now) / 1000)) : 0;
   const locked = waitSeconds > 0;
@@ -85,43 +84,46 @@ export default function LoginPage() {
     setBusy(true);
     setMessage(null);
     setWrong(false);
+    let res: Response;
     try {
-      const res = await fetch("/api/login", {
+      res = await fetch("/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ password }),
       });
-      if (res.ok) {
-        setSuccess(true);
-        await new Promise((r) => setTimeout(r, reducedMotion() ? 0 : DRAW_MS));
-        window.location.replace("/");
-        return;
-      }
-      if (res.status === 401) {
-        setMessage(copy.loginWrong);
-        setWrong(true);
-        const el = input.current;
-        if (el) {
-          el.focus();
-          el.select();
-          if (!reducedMotion()) {
-            el.animate([{ transform: "translateX(0)" }, { transform: "translateX(6px)" }, { transform: "translateX(0)" }], {
-              duration: 200,
-              easing: "ease-out",
-            });
-          }
-        }
-      } else if (res.status === 429) {
-        const at = Date.now() + retryAfterSeconds(res.headers.get("Retry-After")) * 1000;
-        writeUnlock(at);
-        setNow(Date.now());
-        setUnlockAt(at);
-        setMessage(copy.loginTooMany);
-      } else {
-        setMessage(copy.loginFailed);
-      }
     } catch {
       setMessage(copy.loginOffline);
+      setBusy(false);
+      return;
+    }
+    if (res.ok) {
+      setSuccess(true);
+      await new Promise((r) => setTimeout(r, reducedMotion() ? 0 : DRAW_MS));
+      window.location.replace("/");
+      return;
+    }
+    if (res.status === 401) {
+      setMessage(copy.loginWrong);
+      setWrong(true);
+      const el = input.current;
+      if (el) {
+        el.focus();
+        el.select();
+      }
+      if (!reducedMotion()) {
+        field.current?.animate([{ transform: "translateX(0)" }, { transform: "translateX(6px)" }, { transform: "translateX(0)" }], {
+          duration: 200,
+          easing: "ease-out",
+        });
+      }
+    } else if (res.status === 429) {
+      const at = Date.now() + retryAfterSeconds(res.headers.get("Retry-After")) * 1000;
+      writeUnlock(at);
+      setNow(Date.now());
+      setUnlockAt(at);
+      setMessage(copy.loginTooMany);
+    } else {
+      setMessage(copy.loginFailed);
     }
     setBusy(false);
   }
@@ -152,7 +154,7 @@ export default function LoginPage() {
         <p className="login-tagline">{copy.loginTagline}</p>
         <form className="login-form" onSubmit={submit}>
           <input type="text" name="username" autoComplete="username" value="me" readOnly hidden />
-          <div className={`login-field${wrong ? " is-wrong" : ""}`}>
+          <div ref={field} className={`login-field${wrong ? " is-wrong" : ""}`}>
             <input
               ref={input}
               className="login-input"
@@ -169,14 +171,19 @@ export default function LoginPage() {
                 setWrong(false);
               }}
             />
-            <button type="button" className="login-toggle" onClick={() => setShown((s) => !s)}>
+            <button
+              type="button"
+              className="login-toggle"
+              aria-label={shown ? copy.loginHideLabel : copy.loginShowLabel}
+              aria-pressed={shown}
+              onClick={() => setShown((s) => !s)}>
               {shown ? copy.loginHide : copy.loginShow}
             </button>
           </div>
-          <button type="submit" className="login-btn" disabled={busy || locked || success || password === ""}>
+          <button type="submit" className={`login-btn${locked ? " is-locked" : ""}`} disabled={busy || locked || success || password === ""}>
             {label}
           </button>
-          <p className="login-msg" role="alert">
+          <p ref={msgRef} className="login-msg" role="alert">
             {message}
           </p>
         </form>

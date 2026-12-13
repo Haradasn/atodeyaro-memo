@@ -14,21 +14,21 @@ test("アプリ名とひとことが見え、隠しユーザー名とパスワ�
   const user = page.locator('input[name="username"]');
   await expect(user).toHaveAttribute("autocomplete", "username");
   await expect(user).toHaveValue("me");
-  await expect(page.getByLabel("パスワード")).toHaveAttribute("autocomplete", "current-password");
+  await expect(page.getByLabel("パスワード", { exact: true })).toHaveAttribute("autocomplete", "current-password");
 });
 
 test("表示／隠すでパスワードの見え方が切り替わる", async ({ page }) => {
-  const field = page.getByLabel("パスワード");
+  const field = page.getByLabel("パスワード", { exact: true });
   await field.fill("secret-word");
   await expect(field).toHaveAttribute("type", "password");
-  await page.getByRole("button", { name: "表示" }).click();
+  await page.getByRole("button", { name: "パスワードを表示" }).click();
   await expect(field).toHaveAttribute("type", "text");
-  await page.getByRole("button", { name: "隠す" }).click();
+  await page.getByRole("button", { name: "パスワードを隠す" }).click();
   await expect(field).toHaveAttribute("type", "password");
 });
 
 test("401：「パスワードがちがう」と出て、内容が選択され、欄にフォーカスが戻る", async ({ page }) => {
-  const field = page.getByLabel("パスワード");
+  const field = page.getByLabel("パスワード", { exact: true });
   await field.fill("wrong-password");
   await page.getByRole("button", { name: "入る" }).click();
   await expect(page.locator(".login-msg")).toHaveText("パスワードがちがう");
@@ -44,7 +44,7 @@ test("429：Retry-After 3 で「あと3秒」から数え、0で押せるよう�
     if (calls === 1) await route.fulfill({ status: 429, headers: { "Retry-After": "3" }, body: "" });
     else await route.continue();
   });
-  const field = page.getByLabel("パスワード");
+  const field = page.getByLabel("パスワード", { exact: true });
   await field.fill(PASSWORD);
   await page.getByRole("button", { name: "入る" }).click();
   const button = page.locator(".login-btn");
@@ -59,7 +59,7 @@ test("429：Retry-After 3 で「あと3秒」から数え、0で押せるよう�
 
 test("429：リロードしてもカウントダウンが続く", async ({ page }) => {
   await page.route("**/api/login", (route) => route.fulfill({ status: 429, headers: { "Retry-After": "30" }, body: "" }));
-  await page.getByLabel("パスワード").fill(PASSWORD);
+  await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "入る" }).click();
   await expect(page.locator(".login-btn")).toHaveText(/^あと\d+秒$/);
   await page.unroute("**/api/login");
@@ -70,7 +70,7 @@ test("429：リロードしてもカウントダウンが続く", async ({ page 
 
 test("通信できないと「つながってない。電波を確認して」", async ({ page }) => {
   await page.route("**/api/login", (route) => route.abort("connectionfailed"));
-  await page.getByLabel("パスワード").fill(PASSWORD);
+  await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "入る" }).click();
   await expect(page.locator(".login-msg")).toHaveText("つながってない。電波を確認して");
   await expect(page.getByRole("button", { name: "入る" })).toBeEnabled();
@@ -78,14 +78,20 @@ test("通信できないと「つながってない。電波を確認して」",
 
 test("サーバーが500だと「うまくいかなかった。もう一度やってみて」", async ({ page }) => {
   await page.route("**/api/login", (route) => route.fulfill({ status: 500, body: "" }));
-  await page.getByLabel("パスワード").fill(PASSWORD);
+  await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "入る" }).click();
   await expect(page.locator(".login-msg")).toHaveText("うまくいかなかった。もう一度やってみて");
 });
 
 test("成功するとホームへ移る", async ({ page }) => {
-  await page.getByLabel("パスワード").fill(PASSWORD);
+  await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "入る" }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByLabel("メニュー")).toBeVisible();
+});
+
+test("PC幅でも列は360pxの幅を保つ", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const box = await page.locator(".login-field").boundingBox();
+  expect(Math.round(box!.width)).toBe(360);
 });
