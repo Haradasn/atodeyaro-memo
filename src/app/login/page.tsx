@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import { retryAfterSeconds } from "@/lib/retry-after";
-import { cancelPasskeyPrompt, loginWithPasskey } from "@/passkeys/client";
+import { cancelPasskeyPrompt, loginOptionsStale, loginWithPasskey, preloadPasskeyLib, prefetchLoginOptions } from "@/passkeys/client";
 import { OFFER_FLAG, usePasskeySupport } from "@/passkeys/support";
 
 const UNLOCK_KEY = "atodeyaro:login-unlock";
@@ -42,6 +42,7 @@ export default function LoginPage() {
   const [now, setNow] = useState(0);
   const [open, setOpen] = useState(false); // the password form was unfolded by hand
   const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [epoch, setEpoch] = useState(0); // bumped when the sign-in options were renewed: the autofill ceremony restarts on them
   const supported = usePasskeySupport();
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLDivElement>(null);
@@ -96,6 +97,28 @@ export default function LoginPage() {
     window.location.replace("/");
   }
 
+  // Have the library and the sign-in options ready before the tap (Safari wants the ceremony to start right at the tap).
+  // The challenge lasts 5 minutes, so renew when the page comes back or every minute.
+  useEffect(() => {
+    if (!supported) return;
+    preloadPasskeyLib();
+    const renew = async () => {
+      if (loginOptionsStale() && (await prefetchLoginOptions())) setEpoch((n) => n + 1);
+    };
+    void renew();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void renew();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    const id = setInterval(() => void renew(), 60_000);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+      clearInterval(id);
+    };
+  }, [supported]);
+
   // Conditional UI: while the password field is on screen the keyboard can offer the passkey.
   useEffect(() => {
     if (!supported || !showPassword) return;
@@ -103,13 +126,16 @@ export default function LoginPage() {
     void loginWithPasskey(true).then((r) => {
       if (!live) return;
       if (r === "ok") void enter();
-      else if (r === "failed") setMessage(copy.passkeyFailed);
+      else if (r === "failed") {
+        setMessage(copy.passkeyFailed);
+        void prefetchLoginOptions().then((renewed) => renewed && live && setEpoch((n) => n + 1));
+      }
     });
     return () => {
       live = false;
       cancelPasskeyPrompt();
     };
-  }, [supported, showPassword]);
+  }, [supported, showPassword, epoch]);
 
   async function passkeyLogin() {
     if (passkeyBusy || success) return;
@@ -118,7 +144,11 @@ export default function LoginPage() {
     const r = await loginWithPasskey(false);
     setPasskeyBusy(false);
     if (r === "ok") await enter();
-    else if (r === "failed") setMessage(copy.passkeyFailed);
+    else {
+      if (r === "failed") setMessage(copy.passkeyFailed);
+      else if (r === "retry") setMessage(copy.passkeyRetry);
+      if (await prefetchLoginOptions()) setEpoch((n) => n + 1); // a used challenge is gone: get the next one ready
+    }
   }
 
   async function submit(e: React.FormEvent) {

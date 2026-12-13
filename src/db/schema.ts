@@ -60,6 +60,8 @@ export const passkeys = pgTable("passkeys", {
   counter: integer("counter").notNull().default(0),
   transports: text("transports").notNull().default(""),
   name: text("name").notNull().default(""),
+  /** passkeyEpochTag() at registration: a different SESSION_SECRET makes the row unusable. */
+  secretTag: text("secret_tag").notNull().default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
 });

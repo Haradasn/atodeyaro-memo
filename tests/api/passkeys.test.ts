@@ -6,8 +6,8 @@ import { POST as registerOptions } from "@/app/api/passkeys/register/options/rou
 import { POST as registerVerify } from "@/app/api/passkeys/register/verify/route";
 import { POST as loginOptions } from "@/app/api/passkeys/login/options/route";
 import { POST as loginVerify } from "@/app/api/passkeys/login/verify/route";
-import { signChallenge, signSession } from "@/lib/auth";
-import { counterRegressed } from "@/passkeys/repo";
+import { passkeyEpochTag, signChallenge, signSession } from "@/lib/auth";
+import { addPasskey } from "@/passkeys/repo";
 
 const ORIGIN = "http://localhost";
 const SECRET = "s".repeat(40);
@@ -63,7 +63,7 @@ function assertion(c: ReturnType<typeof makeCredential>, challenge: string, coun
 }
 async function store(c: ReturnType<typeof makeCredential>, counter: number) {
   const db = await getDb();
-  await db.insert(passkeys).values({ id: c.id, publicKey: c.cose.toString("base64url"), counter, transports: "internal" });
+  await db.insert(passkeys).values({ id: c.id, publicKey: c.cose.toString("base64url"), counter, transports: "internal", secretTag: passkeyEpochTag() });
 }
 async function loginChallenge() {
   const res = await loginOptions(req("/api/passkeys/login/options", { origin: ORIGIN }));
@@ -178,20 +178,51 @@ test("login/verify 成功：session Cookie（パスワードと同じ属性）�
   expect(row.lastUsedAt).not.toBeNull();
 });
 
-test("login/verify：counter が戻っていれば（両方 0 より大きいとき）401、0 同士は許す", async () => {
+test("login/verify：counter が戻っていれば 401（保存 5 → 受信 4 / 0）。保存 0 の端末は 0 のままでも通る", async () => {
   const c = makeCredential();
-  await store(c, 10);
-  const first = await loginChallenge();
-  expect((await loginVerify(req("/api/passkeys/login/verify", { cookie: first.cookie, body: assertion(c, first.challenge, 4) }))).status).toBe(401);
-  expect(counterRegressed(10, 4)).toBe(true);
-  expect(counterRegressed(0, 0)).toBe(false);
-  expect(counterRegressed(0, 3)).toBe(false);
-  expect(counterRegressed(7, 0)).toBe(false);
+  await store(c, 5);
+  for (const received of [4, 0]) {
+    const t = await loginChallenge();
+    expect((await loginVerify(req("/api/passkeys/login/verify", { cookie: t.cookie, body: assertion(c, t.challenge, received) }))).status).toBe(401);
+  }
   const z = makeCredential();
   await store({ ...z, id: "zero" }, 0);
   const second = await loginChallenge();
   const zr = { ...assertion(z, second.challenge, 0), id: "zero", rawId: "zero" };
   expect((await loginVerify(req("/api/passkeys/login/verify", { cookie: second.cookie, body: zr }))).status).toBe(200);
+});
+
+// ---- who may register, and revocation -------------------------------------------------------
+test("register は Bearer API_TOKEN では 401（セッション Cookie だけ）", async () => {
+  vi.stubEnv("API_TOKEN", "t".repeat(40));
+  const bearer = { authorization: `Bearer ${"t".repeat(40)}` };
+  const mk = (path: string) => new Request(`${ORIGIN}${path}`, { method: "POST", headers: { ...bearer, origin: ORIGIN }, body: "{}" });
+  expect((await registerOptions(mk("/api/passkeys/register/options"))).status).toBe(401);
+  expect((await registerVerify(mk("/api/passkeys/register/verify"))).status).toBe(401);
+});
+
+test("SESSION_SECRET を変えると登録済みのパスキーは使えなくなり、新しい登録の除外にも入らない", async () => {
+  const c = makeCredential();
+  await addPasskey(await getDb(), { id: c.id, publicKey: c.cose.toString("base64url"), counter: 0, transports: [], name: "" });
+  const ok = await loginChallenge();
+  expect((await loginVerify(req("/api/passkeys/login/verify", { cookie: ok.cookie, body: assertion(c, ok.challenge, 1) }))).status).toBe(200);
+
+  vi.stubEnv("SESSION_SECRET", "z".repeat(40));
+  const t = await loginChallenge();
+  const res = await loginVerify(req("/api/passkeys/login/verify", { cookie: t.cookie, body: assertion(c, t.challenge, 2) }));
+  expect(res.status).toBe(401);
+  expect(setCookies(res).join()).not.toContain("session=");
+  const reg = await registerOptions(req("/api/passkeys/register/options", { cookie: `session=${signSession(new Date())}` }));
+  expect((await reg.json()).excludeCredentials ?? []).toEqual([]);
+});
+
+test("500（APP_ORIGIN なし）でもチャレンジ Cookie は消す", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  const res = await loginVerify(req("/api/passkeys/login/verify", { origin: "https://evil.example" }));
+  expect(res.status).toBe(500);
+  expect(setCookies(res).join()).toContain("pk_chal=; HttpOnly; Secure; SameSite=Strict; Path=/api/passkeys; Max-Age=0");
+  err.mockRestore();
 });
 
 // ---- RP resolution --------------------------------------------------------------------------

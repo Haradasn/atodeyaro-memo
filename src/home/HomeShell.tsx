@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { categoryOrder, copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
-import { registerPasskey } from "@/passkeys/client";
+import { prefetchRegisterOptions, preloadPasskeyLib, registerPasskey } from "@/passkeys/client";
 import { OFFER_FLAG, OFFER_LATER, usePasskeySupport } from "@/passkeys/support";
 import { readCachedList, readView, writeCachedList, writeView, type View } from "./cache";
 import { Composer } from "./Composer";
@@ -297,12 +297,20 @@ export function HomeShell() {
     return () => clearTimeout(id);
   }, [passkeys]);
 
+  useEffect(() => {
+    if (passkeys) preloadPasskeyLib();
+  }, [passkeys]);
+  useEffect(() => {
+    if (offer) void prefetchRegisterOptions(); // ready before 「する」 is tapped
+  }, [offer]);
+
   const registerFaceId = useCallback(async () => {
     setRegistering(true);
     const r = await registerPasskey();
     setRegistering(false);
     setOffer(false);
     if (r === "ok") flash(copy.passkeyRegistered);
+    else if (r === "retry") showNotice(copy.passkeyRetry);
     else if (r === "failed") showNotice(copy.passkeyRegisterFailed);
   }, [flash, showNotice]);
 

@@ -111,11 +111,43 @@ test("WebAuthn が無い端末では Face ID のボタンは出ず、パスワ�
 test("Face ID の確認をやめても（キャンセル）何も表示しない", async ({ page }) => {
   await page.goto("/login");
   await page.evaluate(() => {
-    navigator.credentials.get = () => Promise.reject(new DOMException("cancelled", "NotAllowedError"));
+    navigator.credentials.get = () => new Promise((_, reject) => setTimeout(() => reject(new DOMException("cancelled", "NotAllowedError")), 1300));
   });
   await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
+  await page.waitForTimeout(1600);
   await expect(page.locator(".login-msg")).toHaveText("");
   await expect(page).toHaveURL(/\/login$/);
+});
+
+test("タップの直後（1秒以内）の NotAllowedError は「もう一度押して」", async ({ page }) => {
+  await page.goto("/login");
+  await page.evaluate(() => {
+    navigator.credentials.get = () => Promise.reject(new DOMException("no activation", "NotAllowedError"));
+  });
+  await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
+  await expect(page.locator(".login-msg")).toHaveText("うまくいかなかった。もう一度押して");
+});
+
+test("タップの時にネットワークを待たない：ライブラリと options は先に取ってある", async ({ page }) => {
+  let optionCalls = 0;
+  await page.route("**/api/passkeys/login/options", async (route) => {
+    optionCalls++;
+    await route.continue();
+  });
+  await page.goto("/login");
+  await expect.poll(() => optionCalls).toBe(1);
+  await page.waitForTimeout(500);
+  // from here on, a tap must not fetch options again before the browser prompt
+  await page.evaluate(() => {
+    (window as unknown as { __getCalled: number }).__getCalled = 0;
+    navigator.credentials.get = () => {
+      (window as unknown as { __getCalled: number }).__getCalled++;
+      return new Promise(() => {});
+    };
+  });
+  await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __getCalled: number }).__getCalled)).toBe(1);
+  expect(optionCalls).toBe(1);
 });
 
 test("サーバーが断ると「うまくいかなかった。パスワードで入って」", async ({ page }) => {

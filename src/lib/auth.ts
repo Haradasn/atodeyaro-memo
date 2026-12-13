@@ -95,3 +95,18 @@ export function challengeSetCookie(token: string): string {
 }
 
 export const CHALLENGE_CLEAR_COOKIE = `${CHALLENGE_COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=/api/passkeys; Max-Age=0`;
+
+/** A signed-in browser session only: no Bearer API_TOKEN. For actions a leaked token must not be able to do. */
+export function hasSession(req: Request): boolean {
+  return verifySession(readCookie(req.headers.get("cookie"), SESSION_COOKIE), new Date());
+}
+
+/**
+ * Ties a passkey to the current SESSION_SECRET: rotating the secret (the "log everyone out" switch)
+ * also disables passkeys registered under the old one. Throws if SESSION_SECRET is unset.
+ */
+export function passkeyEpochTag(): string {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret) throw new Error("SESSION_SECRET is not set");
+  return hmac("passkey-epoch", secret).toString("hex").slice(0, 16);
+}

@@ -1,3 +1,5 @@
+import { CHALLENGE_CLEAR_COOKIE } from "@/lib/auth";
+
 export const RP_NAME = "あとでやろメモ";
 
 export type Rp = { rpID: string; origin: string };
@@ -21,5 +23,5 @@ export function rpOrFail(req: Request): Rp | Response {
   const rp = resolveRp(req);
   if (rp) return rp;
   console.error("Passkeys refused: APP_ORIGIN is not set (or not a valid URL). Set it to the site's origin, e.g. https://example.vercel.app");
-  return Response.json({ error: "server_misconfigured" }, { status: 500 });
+  return Response.json({ error: "server_misconfigured" }, { status: 500, headers: { "Set-Cookie": CHALLENGE_CLEAR_COOKIE } });
 }

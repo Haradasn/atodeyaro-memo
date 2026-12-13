@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import { clearHistoryCache } from "@/history/cache";
 import { clearCachedList } from "./cache";
+import { prefetchRegisterOptions } from "@/passkeys/client";
 import { usePasskeySupport } from "@/passkeys/support";
 import { setLoggingOut } from "./logoutState";
 import { clearOutbox, pending, type OutboxOp } from "./outbox";
@@ -32,9 +33,10 @@ export function HeaderMenu({ onFailed, onBusy, onPasskey }: { onFailed: () => vo
       trigger.current?.focus();
     };
     document.addEventListener("keydown", onKey);
+    if (passkeys) void prefetchRegisterOptions(); // ready before 「Face IDを登録」 is tapped
     firstItem.current?.focus();
     return () => document.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, passkeys]);
 
   // A modal <dialog>: the rest of the page is inert, Escape and focus are handled by the browser.
   useEffect(() => {

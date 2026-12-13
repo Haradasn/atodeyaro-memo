@@ -1,7 +1,7 @@
 import { verifyAuthenticationResponse, type AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { CHALLENGE_CLEAR_COOKIE, CHALLENGE_COOKIE, readCookie, sessionSetCookie, verifyChallenge } from "@/lib/auth";
 import { getDb } from "@/db/client";
-import { counterRegressed, getPasskey, recordUse, splitTransports } from "@/passkeys/repo";
+import { getPasskey, recordUse, splitTransports } from "@/passkeys/repo";
 import { rpOrFail } from "@/passkeys/rp";
 
 const fail = () =>
@@ -19,6 +19,7 @@ export async function POST(req: Request) {
     const db = await getDb();
     const stored = await getPasskey(db, id);
     if (!stored) return fail();
+    // A rejected assertion is the expected failure: quiet. Anything else (database, config) is logged below.
     const v = await verifyAuthenticationResponse({
       response: body as AuthenticationResponseJSON,
       expectedChallenge: challenge,
@@ -31,14 +32,15 @@ export async function POST(req: Request) {
         counter: stored.counter,
         transports: splitTransports(stored.transports),
       },
-    });
-    if (!v.verified || counterRegressed(stored.counter, v.authenticationInfo.newCounter)) return fail();
+    }).catch(() => null);
+    if (!v?.verified) return fail();
     await recordUse(db, stored.id, v.authenticationInfo.newCounter, now);
     const headers = new Headers({ "Cache-Control": "no-store" });
     headers.append("Set-Cookie", sessionSetCookie(now));
     headers.append("Set-Cookie", CHALLENGE_CLEAR_COOKIE);
     return Response.json({ ok: true }, { headers });
-  } catch {
+  } catch (e) {
+    console.error("Passkey login failed:", e);
     return fail();
   }
 }

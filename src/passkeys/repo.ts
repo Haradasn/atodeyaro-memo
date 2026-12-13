@@ -1,11 +1,13 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { passkeyEpochTag } from "@/lib/auth";
 import type { Db } from "@/db/client";
 import { passkeys, type Passkey } from "@/db/schema";
 
-export const listPasskeys = (db: Db): Promise<Passkey[]> => db.select().from(passkeys);
+/** Passkeys registered under the current SESSION_SECRET (older ones are revoked). */
+export const listPasskeys = (db: Db): Promise<Passkey[]> => db.select().from(passkeys).where(eq(passkeys.secretTag, passkeyEpochTag()));
 
 export async function getPasskey(db: Db, id: string): Promise<Passkey | null> {
-  const [row] = await db.select().from(passkeys).where(eq(passkeys.id, id)).limit(1);
+  const [row] = await db.select().from(passkeys).where(and(eq(passkeys.id, id), eq(passkeys.secretTag, passkeyEpochTag()))).limit(1);
   return row ?? null;
 }
 
@@ -15,7 +17,7 @@ export async function addPasskey(
 ): Promise<void> {
   await db
     .insert(passkeys)
-    .values({ id: p.id, publicKey: p.publicKey, counter: p.counter, transports: p.transports.join(","), name: p.name })
+    .values({ id: p.id, publicKey: p.publicKey, counter: p.counter, transports: p.transports.join(","), name: p.name, secretTag: passkeyEpochTag() })
     .onConflictDoNothing();
 }
 
@@ -24,6 +26,4 @@ export async function recordUse(db: Db, id: string, counter: number, now: Date):
 }
 
 export const splitTransports = (s: string): string[] => (s ? s.split(",") : []);
-
-/** Apple passkeys always report 0, so a regression only counts when both sides are real counters. */
-export const counterRegressed = (stored: number, received: number): boolean => stored > 0 && received > 0 && received <= stored;
+// Counter regressions are judged by verifyAuthenticationResponse itself (rejects when either side is > 0 and received <= stored).
