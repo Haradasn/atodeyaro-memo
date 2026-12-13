@@ -253,3 +253,136 @@ test("端末に保存できないときは、保存したと言わずに文字�
   await expect(page.getByPlaceholder("メモする…")).toHaveValue("残るはず");
   await expect(page.getByRole("status").filter({ hasText: "メモった" })).toHaveCount(0);
 });
+
+test.describe("ログアウト", () => {
+  const OUTBOX = "atodeyaro:outbox:v1";
+  const outbox = (page: Page) => page.evaluate((k) => localStorage.getItem(k), OUTBOX);
+  const openMenu = async (page: Page) => {
+    await page.getByRole("button", { name: "メニュー" }).click();
+    await page.getByRole("menuitem", { name: "ログアウト" }).click();
+  };
+  // Leaves one unsent "done" op on the device and the confirmation open (page offline).
+  async function queueOneAndAsk(page: Page) {
+    await addMemo(page, "未送信になる");
+    await addMemo(page, "もう一つ");
+    await page.goto("/");
+    await expect(page.getByText("未送信になる")).toBeVisible();
+    await goOffline(page);
+    await page.getByRole("button", { name: "完了" }).first().click();
+    await openMenu(page);
+    await expect(page.getByRole("alertdialog")).toContainText("まだ送れていない変更が1件ある。ログアウトすると消える");
+  }
+  const addOpBehindTheBack = (page: Page) =>
+    page.evaluate((k) => {
+      const ops = JSON.parse(localStorage.getItem(k) ?? "[]");
+      ops.push({ kind: "status", id: "x", status: "done", uid: crypto.randomUUID() });
+      localStorage.setItem(k, JSON.stringify(ops));
+    }, OUTBOX);
+
+  test("メニューからログアウト → /login に着き、/ を開くと /login に戻される", async ({ page }) => {
+    await addMemo(page, "ログアウト前");
+    await page.goto("/");
+    await expect(page.getByText("ログアウト前")).toBeVisible();
+    await openMenu(page);
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await page.evaluate(() => [localStorage.getItem("atodeyaro:list:v1"), localStorage.getItem("atodeyaro:outbox:v1")])).toEqual([null, null]);
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/login$/);
+  });
+
+  test("メニューはEscで閉じ、外側のタップは下の行に伝わらず閉じるだけ", async ({ page }) => {
+    await addMemo(page, "下の行");
+    await page.goto("/");
+    const item = page.getByRole("menuitem", { name: "ログアウト" });
+    await page.getByRole("button", { name: "メニュー" }).click();
+    await expect(item).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(item).toHaveCount(0);
+    await page.getByRole("button", { name: "メニュー" }).click();
+    const box = (await page.getByRole("button", { name: "完了" }).first().boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(item).toHaveCount(0);
+    await expect(page.getByText("下の行")).toBeVisible(); // the tap did not complete the row
+    await expect(page.getByRole("button", { name: "元に戻す" })).toHaveCount(0);
+  });
+
+  test("未送信がある → やめておく で残り、フォーカスはメニューに戻る", async ({ page }) => {
+    await queueOneAndAsk(page);
+    await page.getByRole("button", { name: "やめておく" }).click();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+    expect(await outbox(page)).toContain("done");
+    await expect(page.getByRole("button", { name: "メニュー" })).toBeFocused();
+  });
+
+  test("ログアウトに失敗したら何も消さず、通知は確認の上に出る", async ({ page }) => {
+    await queueOneAndAsk(page); // offline: the logout request cannot be sent
+    await page.getByRole("button", { name: "ログアウトする" }).click();
+    const toast = page.getByRole("alert").filter({ hasText: "ログアウトできなかった。つながってからもう一度やってみて" });
+    await expect(toast).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    expect(await outbox(page)).toContain("done");
+    await expect(page).toHaveURL(/\/$/);
+    const covered = await toast.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return !el.contains(top);
+    });
+    expect(covered).toBe(false);
+  });
+
+  test("確認中に変更が増えたら、件数を出し直してもう一度聞く", async ({ page }) => {
+    await queueOneAndAsk(page);
+    await addOpBehindTheBack(page);
+    await page.getByRole("button", { name: "ログアウトする" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("2件");
+    await expect(page).toHaveURL(/\/$/);
+  });
+
+  test("確認中に未送信が減ったら（送れた）、もう一度聞かずにログアウトする", async ({ page }) => {
+    await queueOneAndAsk(page);
+    await page.unroute("**/api/**");
+    await page.route("**/api/memos/*", (route) => route.abort()); // logout works, memo sends do not
+    await page.evaluate((k) => localStorage.removeItem(k), OUTBOX);
+    await page.getByRole("button", { name: "ログアウトする" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+  });
+
+  test("ログアウト通信中に積まれた変更は消さない（ページは操作できない）", async ({ page }) => {
+    await page.goto("/");
+    await page.route("**/api/logout", async (route) => {
+      await new Promise((r) => setTimeout(r, 800));
+      await route.continue();
+    });
+    await openMenu(page);
+    await expect(page.getByPlaceholder("メモする…")).toBeDisabled();
+    await addOpBehindTheBack(page);
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await outbox(page)).toContain('"id":"x"');
+  });
+
+  test("セッション切れ(401)では未送信を消さずにログイン画面へ", async ({ page }) => {
+    await addMemo(page, "401になる");
+    await page.goto("/");
+    await expect(page.getByText("401になる")).toBeVisible();
+    await goOffline(page);
+    await page.getByRole("button", { name: "完了" }).click();
+    await page.unroute("**/api/**");
+    await page.route("**/api/**", (route) => route.fulfill({ status: 401, body: "{}" }));
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await outbox(page)).toContain("done");
+  });
+
+  test("送信が401でも、書いたメモは端末に残してからログイン画面へ", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByText("いまは何もない")).toBeVisible();
+    await page.route("**/api/memos", (route) =>
+      route.request().method() === "POST" ? route.fulfill({ status: 401, body: "{}" }) : route.continue(),
+    );
+    await page.getByPlaceholder("メモする…").fill("期限切れで書いた");
+    await page.getByPlaceholder("メモする…").press("Enter");
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await outbox(page)).toContain("期限切れで書いた");
+  });
+});

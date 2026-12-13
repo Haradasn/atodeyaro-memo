@@ -19,5 +19,11 @@ export const copy = {
   loginSubmit: "入る",
   loginWrong: "パスワードがちがう",
   loginFailed: "うまくいかなかった。もう一度やってみて",
+  menu: "メニュー",
+  logout: "ログアウト",
+  logoutUnsent: (n: number) => `まだ送れていない変更が${n}件ある。ログアウトすると消える`,
+  logoutFailed: "ログアウトできなかった。つながってからもう一度やってみて",
+  logoutConfirm: "ログアウトする",
+  logoutCancel: "やめておく",
   remaining: (n: number) => `残り${n}`,
 };

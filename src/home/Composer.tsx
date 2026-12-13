@@ -13,9 +13,11 @@ type Props = {
   /** The server could not be reached: keep the memo on this device and send it later. */
   onQueued: (op: OutboxOp) => boolean;
   onUnauthorized: () => void;
+  /** Logging out: nothing may be typed or sent meanwhile. */
+  disabled?: boolean;
 };
 
-export function Composer({ onSaved, onQueued, onUnauthorized }: Props) {
+export function Composer({ onSaved, onQueued, onUnauthorized, disabled = false }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -37,7 +39,12 @@ export function Composer({ onSaved, onQueued, onUnauthorized }: Props) {
         body: JSON.stringify({ text: value, source: "web", idempotencyKey: key }),
         signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       });
-      if (res.status === 401) return onUnauthorized();
+      if (res.status === 401) {
+        // Session expired: keep the memo on this device (same key) so it is sent after the next login.
+        if (onQueued({ kind: "create", text: value, idempotencyKey: key })) return onUnauthorized();
+        setFailed(copy.sendFailed);
+        return;
+      }
       if (res.status >= 500) throw new TypeError(String(res.status)); // server trouble: same as offline
       if (!res.ok) {
         setFailed(res.status === 400 ? copy.sendTooLong : copy.sendFailed);
@@ -70,10 +77,11 @@ export function Composer({ onSaved, onQueued, onUnauthorized }: Props) {
         aria-label={copy.composerPlaceholder}
         placeholder={copy.composerPlaceholder}
         maxLength={MAX_LENGTH}
+        disabled={disabled}
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <button type="submit" className="composer-send" aria-label={copy.send} disabled={busy || text.trim() === ""}>
+      <button type="submit" className="composer-send" aria-label={copy.send} disabled={disabled || busy || text.trim() === ""}>
         ↑
       </button>
       {failed && (

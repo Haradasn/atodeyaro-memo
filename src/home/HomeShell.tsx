@@ -5,6 +5,7 @@ import { copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
 import { readCachedList, writeCachedList } from "./cache";
 import { Composer } from "./Composer";
+import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
 import { UndoToast } from "./UndoToast";
@@ -56,6 +57,7 @@ export function HomeShell() {
   const [undo, setUndo] = useState<Undo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lift, setLift] = useState(0);
+  const [leaving, setLeaving] = useState(false); // a logout is in progress
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const undoTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -320,6 +322,7 @@ export function HomeShell() {
       <header className="home-head">
         <span className="home-date">{today}</span>
         {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
+        <HeaderMenu onBusy={setLeaving} onFailed={() => showNotice(copy.logoutFailed)} />
       </header>
 
       {base && shown && shown.length === 0 && <p className="home-empty">{copy.empty}</p>}
@@ -363,7 +366,7 @@ export function HomeShell() {
         )}
       </div>
 
-      <Composer onSaved={onSaved} onQueued={onQueued} onUnauthorized={toLogin} />
+      <Composer onSaved={onSaved} onQueued={onQueued} onUnauthorized={toLogin} disabled={leaving} />
     </main>
   );
 }
