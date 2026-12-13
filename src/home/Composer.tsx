@@ -8,7 +8,7 @@ import type { OutboxOp } from "./outbox";
 type Props = {
   onSaved: (memo: MemoDTO) => void;
   /** The server could not be reached: keep the memo on this device and send it later. */
-  onQueued: (op: OutboxOp) => void;
+  onQueued: (op: OutboxOp) => boolean;
   onUnauthorized: () => void;
 };
 
@@ -45,9 +45,12 @@ export function Composer({ onSaved, onQueued, onUnauthorized }: Props) {
       onSaved(memo);
     } catch {
       // Network error: queue it under the same key, so a later send cannot duplicate it.
-      onQueued({ kind: "create", text: value, idempotencyKey: key });
-      attempt.current = null;
-      setText("");
+      if (onQueued({ kind: "create", text: value, idempotencyKey: key })) {
+        attempt.current = null;
+        setText("");
+      } else {
+        setFailed(true); // could not even keep it on this device: leave the text in the box
+      }
     } finally {
       setBusy(false);
     }

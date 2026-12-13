@@ -16,15 +16,20 @@ function defaultStorage(): Storage | undefined {
   }
 }
 
-function write(ops: OutboxOp[], storage: Storage | undefined) {
+// Ops that could not be written to storage stay here so this session still shows and sends them.
+const unsaved = new Map<Storage | undefined, OutboxOp[]>();
+
+function write(ops: OutboxOp[], storage: Storage | undefined): boolean {
   try {
-    storage?.setItem(KEY, JSON.stringify(ops));
+    if (!storage) return false;
+    storage.setItem(KEY, JSON.stringify(ops));
+    return true;
   } catch {
-    // nothing more we can do; the in-memory view still shows the change
+    return false;
   }
 }
 
-export function pending(storage: Storage | undefined = defaultStorage()): OutboxOp[] {
+function stored(storage: Storage | undefined): OutboxOp[] {
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(KEY) ?? "[]");
     return Array.isArray(parsed) ? (parsed as OutboxOp[]) : [];
@@ -33,18 +38,33 @@ export function pending(storage: Storage | undefined = defaultStorage()): Outbox
   }
 }
 
-export function enqueue(op: OutboxOp, storage: Storage | undefined = defaultStorage()): void {
-  write([...pending(storage), op], storage);
+export function pending(storage: Storage | undefined = defaultStorage()): OutboxOp[] {
+  return [...stored(storage), ...(unsaved.get(storage) ?? [])];
+}
+
+/** Returns false when the op could not be made durable (it is still kept in memory for this session). */
+export function enqueue(op: OutboxOp, storage: Storage | undefined = defaultStorage()): boolean {
+  if (write([...stored(storage), op], storage)) return true;
+  unsaved.set(storage, [...(unsaved.get(storage) ?? []), op]);
+  return false;
 }
 
 /** Removes the first op equal to `op` (used to cancel a not-yet-sent create). Returns whether one was removed. */
 export function removeOp(op: OutboxOp, storage: Storage | undefined = defaultStorage()): boolean {
-  const ops = pending(storage);
   const target = JSON.stringify(op);
-  const at = ops.findIndex((o) => JSON.stringify(o) === target);
-  if (at < 0) return false;
-  ops.splice(at, 1);
-  write(ops, storage);
+  const find = (ops: OutboxOp[]) => ops.findIndex((o) => JSON.stringify(o) === target);
+  const ops = stored(storage);
+  const at = find(ops);
+  if (at >= 0) {
+    ops.splice(at, 1);
+    if (write(ops, storage)) return true;
+    return false; // cannot happen unless storage broke meanwhile; the op stays stored
+  }
+  const mem = unsaved.get(storage) ?? [];
+  const m = find(mem);
+  if (m < 0) return false;
+  mem.splice(m, 1);
+  unsaved.set(storage, mem);
   return true;
 }
 

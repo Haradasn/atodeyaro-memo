@@ -131,3 +131,125 @@ test("最初の読み込みに失敗した状態でメモしても、偽の一�
   await expect(page.locator("[data-memo-title]")).toHaveText(["サーバーにある", "手元のメモ"]);
   await expect(page.getByText("残り2")).toBeVisible();
 });
+
+test("最初のGETが失敗してもPOSTが成功したメモを『完全な一覧』扱いにしない（残りも出ない）", async ({ page }) => {
+  await addMemo(page, "サーバーにある");
+  let fail = true;
+  await page.route("**/api/memos", (route) =>
+    fail && route.request().method() === "GET" ? route.fulfill({ status: 500, body: "{}" }) : route.continue(),
+  );
+  await page.goto("/");
+  await page.getByPlaceholder("メモする…").fill("いま書いた");
+  await page.getByPlaceholder("メモする…").press("Enter");
+  await expect(page.getByText("いま書いた")).toBeVisible();
+  await expect(page.getByText("残り")).toHaveCount(0);
+  await expect(page.getByText("サーバーにある")).toHaveCount(0);
+
+  fail = false; // no online/visibility event: the backoff retry alone must recover
+  await expect(page.locator("[data-memo-title]")).toHaveText(["サーバーにある", "いま書いた"], { timeout: 8000 });
+  await expect(page.getByText("残り2")).toBeVisible();
+});
+
+test("応答待ちのGETが古くても、その間に保存したメモは消えない", async ({ page }) => {
+  await addMemo(page, "もとからある");
+  let first = true;
+  await page.route("**/api/memos", async (route) => {
+    if (route.request().method() !== "GET" || !first) return route.continue();
+    first = false;
+    const res = await route.fetch(); // the server answers now ...
+    await new Promise((r) => setTimeout(r, 1500)); // ... but the page only hears about it later
+    await route.fulfill({ response: res });
+  });
+  await page.goto("/");
+  await page.getByPlaceholder("メモする…").fill("途中で書く");
+  await page.getByPlaceholder("メモする…").press("Enter");
+  await expect(page.getByText("途中で書く")).toBeVisible();
+  await page.waitForTimeout(2200);
+  await expect(page.locator("[data-memo-title]")).toHaveText(["もとからある", "途中で書く"]);
+});
+
+test("送信中に完了にしても、メモは戻ってこない（二重表示もしない）", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("いまは何もない")).toBeVisible();
+  await goOffline(page);
+  await page.getByPlaceholder("メモする…").fill("送信中に消す");
+  await page.getByPlaceholder("メモする…").press("Enter");
+  await expect(page.getByText("送信中に消す")).toBeVisible();
+
+  await page.unroute("**/api/**");
+  await page.route("**/api/memos", async (route) => {
+    if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 800));
+    await route.continue();
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.getByRole("button", { name: "完了" }).click();
+  await expect(page.getByText("送信中に消す")).toHaveCount(0);
+  await page.waitForTimeout(2000);
+  await expect(page.getByText("送信中に消す")).toHaveCount(0);
+  await expect.poll(() => serverTitles(page)).toEqual([]);
+});
+
+test("送信済みの直後に完了にしても、実体のメモが消える", async ({ page }) => {
+  await page.goto("/");
+  await goOffline(page);
+  await page.getByPlaceholder("メモする…").fill("送ったあとで消す");
+  await page.getByPlaceholder("メモする…").press("Enter");
+  await expect(page.getByText("送ったあとで消す")).toBeVisible();
+  await goOnline(page);
+  await expect.poll(() => serverTitles(page)).toEqual(["送ったあとで消す"]);
+  await expect(page.locator("[data-memo-title]")).toHaveCount(1);
+  await page.getByRole("button", { name: "完了" }).click();
+  await expect.poll(() => serverTitles(page)).toEqual([]);
+  await expect(page.getByText("送ったあとで消す")).toHaveCount(0);
+});
+
+test("429 や 5xx では操作を捨てず、あとで送り直す", async ({ page }) => {
+  await addMemo(page, "混んでいる");
+  await page.goto("/");
+  await expect(page.getByText("混んでいる")).toBeVisible();
+  let status = 429;
+  await page.route("**/api/memos/*", (route) =>
+    route.request().method() === "PATCH" && status ? route.fulfill({ status, body: "{}" }) : route.continue(),
+  );
+  await page.getByRole("button", { name: "完了" }).click();
+  await page.waitForTimeout(500);
+  expect(await serverTitles(page)).toEqual(["混んでいる"]);
+  await page.reload();
+  await expect(page.getByText("混んでいる")).toHaveCount(0); // still pending, still hidden
+  status = 0;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect.poll(() => serverTitles(page)).toEqual([]);
+});
+
+test("サーバーに断られたメモ（422）は捨てて、知らせる", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("いまは何もない")).toBeVisible();
+  await goOffline(page);
+  await page.getByPlaceholder("メモする…").fill("断られる");
+  await page.getByPlaceholder("メモする…").press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "メモった" })).toBeVisible(); // queued on the device
+  await page.unroute("**/api/**");
+  await page.route("**/api/memos", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 422, body: "{}" }) : route.continue(),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByRole("alert").filter({ hasText: "送れなかったメモがあった" })).toBeVisible();
+  await expect(page.getByText("断られる")).toHaveCount(0);
+});
+
+test("端末に保存できないときは、保存したと言わずに文字を残す", async ({ page }) => {
+  await page.addInitScript(() => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (k === "atodeyaro:outbox:v1") throw new Error("quota");
+      return set.call(this, k, v);
+    };
+  });
+  await page.goto("/");
+  await goOffline(page);
+  await page.getByPlaceholder("メモする…").fill("残るはず");
+  await page.getByPlaceholder("メモする…").press("Enter");
+  await expect(page.getByRole("alert").filter({ hasText: "送れなかった" })).toBeVisible();
+  await expect(page.getByPlaceholder("メモする…")).toHaveValue("残るはず");
+  await expect(page.getByRole("status").filter({ hasText: "メモった" })).toHaveCount(0);
+});

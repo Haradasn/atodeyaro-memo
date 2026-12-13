@@ -80,3 +80,26 @@ describe("outbox", () => {
     expect(applyPending(list, [{ kind: "status", id: "a", status: "dropped" }])).toHaveLength(0);
   });
 });
+
+describe("outbox when storage fails", () => {
+  const broken = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("quota");
+    },
+  } as unknown as Storage;
+
+  test("enqueue は false を返すが、この回の間は pending に残り、flush で送れる", async () => {
+    expect(enqueue(done("a"), broken)).toBe(false);
+    expect(pending(broken)).toEqual([done("a")]);
+    expect(await flush(async () => true, broken)).toBe(0);
+    expect(pending(broken)).toEqual([]);
+  });
+
+  test("書けなかった create は removeOp で取り消せる", () => {
+    const op = create("x", "k9");
+    expect(enqueue(op, broken)).toBe(false);
+    expect(removeOp(op, broken)).toBe(true);
+    expect(pending(broken)).toEqual([]);
+  });
+});

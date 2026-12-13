@@ -30,10 +30,13 @@ const noopSubscribe = () => () => {};
 
 const bySortKey = (a: MemoDTO, b: MemoDTO) => a.sortKey - b.sortKey;
 
-const withMemo = (list: MemoDTO[] | null, memo: MemoDTO) =>
-  list && list.some((m) => m.id === memo.id) ? list : [...(list ?? []), memo].sort(bySortKey);
+const withMemo = (list: MemoDTO[], memo: MemoDTO) =>
+  list.some((m) => m.id === memo.id) ? list : [...list, memo].sort(bySortKey);
 
-const createOpOf = (memo: MemoDTO): OutboxOp => ({
+/** Server errors that mean "this will never work": retrying would only block the queue. */
+const PERMANENT = new Set([400, 404, 409, 422]);
+
+const createOpOf = (memo: MemoDTO): Extract<OutboxOp, { kind: "create" }> => ({
   kind: "create",
   text: memo.rawText,
   idempotencyKey: memo.id.slice(PENDING_PREFIX.length),
@@ -45,6 +48,9 @@ export function HomeShell() {
   // `base` is the last list from the server (or the device cache); `ops` the changes not yet sent.
   // What is shown is always base + ops, so a pending change can never be lost by a refresh.
   const [base, setBase] = useState<MemoDTO[] | null>(null);
+  // Memos this session created or restored that a server list might not show yet (a GET started before them
+  // must not make them vanish). Cleared by the first list fetched after the last such change.
+  const [adds, setAdds] = useState<MemoDTO[]>([]);
   const [ops, setOps] = useState<OutboxOp[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
@@ -54,6 +60,10 @@ export function HomeShell() {
   const undoTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const gotServerList = useRef(false);
+  const generation = useRef(0); // bumped by each local create/restore; a GET started earlier must not erase it
+  const sending = useRef(new Set<string>()); // keys of creates whose POST is in flight
+  const realIds = useRef(new Map<string, string>()); // idempotencyKey -> server id, for creates already sent
+  const cancelledCreates = useRef(new Map<string, "done" | "dropped">()); // creates cancelled while their POST was in flight
   const sync = useRef<() => void>(() => {});
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
@@ -94,8 +104,20 @@ export function HomeShell() {
     let cancelled = false;
     let running = false;
     let again = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    let noticed = false;
 
     async function send(op: OutboxOp): Promise<boolean> {
+      if (op.kind === "create") sending.current.add(op.idempotencyKey);
+      try {
+        return await sendOp(op);
+      } finally {
+        if (op.kind === "create") sending.current.delete(op.idempotencyKey);
+      }
+    }
+
+    async function sendOp(op: OutboxOp): Promise<boolean> {
       const res =
         op.kind === "create"
           ? await fetch("/api/memos", {
@@ -113,16 +135,33 @@ export function HomeShell() {
         return false;
       }
       if (res.ok) {
-        // Mirror what the server now has, so the list does not flicker before the refetch.
+        // Mirror what the server now has and clear the op in one step, so the list never shows both
+        // the pending copy and the real memo (and never flickers before the refetch).
+        removeOp(op);
         if (op.kind === "create") {
           const { memo } = (await res.json()) as { memo: MemoDTO };
-          setBase((cur) => withMemo(cur, memo));
+          realIds.current.set(op.idempotencyKey, memo.id);
+          const gone = cancelledCreates.current.get(op.idempotencyKey);
+          if (gone) {
+            cancelledCreates.current.delete(op.idempotencyKey);
+            enqueue({ kind: "status", id: memo.id, status: gone });
+            again = true; // the flush in progress does not know about it yet
+          } else {
+            generation.current++;
+            setAdds((cur) => withMemo(cur, memo));
+          }
         } else if (op.status !== "open") {
           setBase((cur) => cur && cur.filter((m) => m.id !== op.id));
+          setAdds((cur) => cur.filter((m) => m.id !== op.id));
         }
+        setOps(pending());
         return true;
       }
-      return res.status >= 400 && res.status < 500; // the server refused it for good: drop it; 5xx: try again later
+      if (PERMANENT.has(res.status)) {
+        if (op.kind === "create") showNotice(copy.createDiscarded);
+        return true; // the server refused it for good: drop it
+      }
+      return false; // 5xx, 408, 429, ...: keep it and try again later
     }
 
     async function run() {
@@ -137,6 +176,7 @@ export function HomeShell() {
           await flush(send);
           if (cancelled) return;
           setOps(pending());
+          const startedAt = generation.current;
           try {
             const res = await fetch("/api/memos");
             if (res.status === 401) return toLogin();
@@ -144,11 +184,21 @@ export function HomeShell() {
             const { memos } = (await res.json()) as { memos: MemoDTO[] };
             if (cancelled) return;
             gotServerList.current = true;
+            attempts = 0;
+            noticed = false;
+            clearTimeout(retry);
             setBase(memos);
+            if (startedAt === generation.current) setAdds([]);
             writeCachedList(memos);
           } catch {
             // Offline with a device copy is normal; only complain when there is nothing to show.
-            if (!cancelled && !gotServerList.current) showNotice(copy.actionFailed);
+            if (!cancelled && !gotServerList.current) {
+              if (!noticed) showNotice(copy.actionFailed);
+              noticed = true;
+              // keep trying (with backoff) until a server list has arrived
+              clearTimeout(retry);
+              retry = setTimeout(() => void run(), Math.min(30_000, 3000 * 2 ** attempts++));
+            }
           }
         } while (again);
       } finally {
@@ -165,6 +215,7 @@ export function HomeShell() {
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      clearTimeout(retry);
       window.removeEventListener("online", sync.current);
       document.removeEventListener("visibilitychange", onVisible);
     };
@@ -187,24 +238,41 @@ export function HomeShell() {
 
   const onSaved = useCallback(
     (memo: MemoDTO) => {
-      setBase((cur) => withMemo(cur, memo));
+      generation.current++;
+      setAdds((cur) => withMemo(cur, memo));
       flash(copy.saved);
+      if (!gotServerList.current) sync.current(); // no real list yet: keep trying for one
     },
     [flash],
   );
 
   const onQueued = useCallback(
     (op: OutboxOp) => {
-      enqueue(op);
+      if (!enqueue(op)) {
+        removeOp(op); // not durable: do not claim it was saved
+        return false;
+      }
       setOps(pending());
       flash(copy.savedOnDevice);
+      return true;
     },
     [flash],
   );
 
   function leave(memo: MemoDTO, status: "done" | "dropped") {
     if (memo.id.startsWith(PENDING_PREFIX)) {
-      removeOp(createOpOf(memo)); // never sent: just cancel it
+      const create = createOpOf(memo);
+      const wasQueued = removeOp(create);
+      if (wasQueued && sending.current.has(create.idempotencyKey)) {
+        cancelledCreates.current.set(create.idempotencyKey, status); // its POST is in flight: undo it on arrival
+      } else if (!wasQueued) {
+        // Not in the queue any more: it was sent (the real memo exists) or its POST is in flight.
+        const realId = realIds.current.get(create.idempotencyKey);
+        if (realId) {
+          enqueue({ kind: "status", id: realId, status });
+          sync.current();
+        }
+      }
     } else {
       enqueue({ kind: "status", id: memo.id, status });
       sync.current();
@@ -222,9 +290,15 @@ export function HomeShell() {
     clearTimeout(undoTimer.current);
     setUndo(null);
     if (memo.id.startsWith(PENDING_PREFIX)) {
-      enqueue(createOpOf(memo));
+      const create = createOpOf(memo);
+      const key = create.idempotencyKey;
+      const realId = realIds.current.get(key);
+      cancelledCreates.current.delete(key);
+      if (realId) enqueue({ kind: "status", id: realId, status: "open" });
+      else enqueue(create);
     } else {
-      setBase((cur) => withMemo(cur, memo));
+      generation.current++;
+      setAdds((cur) => withMemo(cur, memo));
       enqueue({ kind: "status", id: memo.id, status: "open" });
     }
     setOps(pending());
@@ -232,7 +306,8 @@ export function HomeShell() {
   }
 
   // Before any server/device list arrives, show only what was written on this device (never an "empty" claim).
-  const shown = base ? applyPending(base, ops) : ops.some((o) => o.kind === "create") ? applyPending([], ops) : null;
+  const known = base ? [...base, ...adds.filter((a) => !base.some((b) => b.id === a.id))].sort(bySortKey) : adds;
+  const shown = base || known.length > 0 || ops.some((o) => o.kind === "create") ? applyPending(known, ops) : null;
   const top = shown?.slice(0, 3) ?? [];
   const rest = shown?.slice(3) ?? [];
 
