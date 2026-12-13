@@ -225,11 +225,7 @@ export function HistoryShell() {
   const sentinel = useRef<HTMLDivElement>(null);
   const cursorRef = useRef<string | null>(null);
   const keyRef = useRef({ kind, query });
-  // A failed read with rows on screen is silent here (offline is normal); with nothing on screen the page says so itself.
-  const pulled = usePullToRefresh(
-    () => refresh.current(),
-    () => {},
-  );
+  const pulled = usePullToRefresh(() => refresh.current());
 
   useEffect(() => {
     itemsRef.current = items;
@@ -306,7 +302,15 @@ export function HistoryShell() {
       return round;
     };
 
-    async function run(): Promise<boolean> {
+    // The newest read: one that is aborted because a newer one began hands its caller that newer read's outcome.
+    let newest: Promise<boolean> = Promise.resolve(true);
+    const gone = () => (cancelled ? true : newest);
+    function run(): Promise<boolean> {
+      newest = read();
+      return newest;
+    }
+
+    async function read(): Promise<boolean> {
       pageCtl.current?.abort();
       const ctl = new AbortController();
       pageCtl.current = ctl;
@@ -321,7 +325,7 @@ export function HistoryShell() {
       setFailed(false);
       setMoreFailed(false);
       await sendQueue();
-      if (cancelled || ctl.signal.aborted) return true;
+      if (cancelled || ctl.signal.aborted) return gone();
       try {
         const p = new URLSearchParams({ kind: k, limit: String(PAGE) });
         if (q) p.set("q", q);
@@ -336,7 +340,7 @@ export function HistoryShell() {
           nextCursor: string | null;
           stats?: WeekStats;
         };
-        if (cancelled || ctl.signal.aborted) return true;
+        if (cancelled || ctl.signal.aborted) return gone();
         const fresh = withoutRestored(body.items);
         let merged = fresh;
         let cursor = body.nextCursor;
@@ -369,7 +373,7 @@ export function HistoryShell() {
         }
         return true;
       } catch {
-        if (cancelled || ctl.signal.aborted) return true;
+        if (cancelled || ctl.signal.aborted) return gone();
         // Offline with the right rows on screen is normal; with nothing (or the wrong rows), say so.
         if (!itemsRef.current || !sameKey) setFailed(true);
         return false;

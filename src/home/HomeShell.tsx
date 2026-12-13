@@ -96,7 +96,7 @@ export function HomeShell() {
   const [saved, setSaved] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [lift, setLift] = useState(0);
+  const [lift, setLift] = useState({ toasts: 0, composer: 0 }); // px above the bottom: toasts follow any focused field, the composer only its own
   const [view, setView] = useState<View>("priority");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [episode, setEpisode] = useState(0); // bumped when a memo is saved: a new pending episode, a fresh poll budget
@@ -133,17 +133,21 @@ export function HomeShell() {
     noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS);
   }, []);
 
-  // Keep the composer and toasts above the on-screen keyboard. Only while the composer has focus (the keyboard is
-  // up): iOS also moves the visual viewport on a bounce or when the address bar grows, and that must not lift it.
+  // Keep the composer and toasts above the on-screen keyboard. Only while a text field has focus (the keyboard is
+  // up): iOS also moves the visual viewport on a bounce or when the address bar grows, and that must not lift
+  // anything. The composer itself moves only for its own focus.
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
     const inComposer = (el: EventTarget | Element | null) => el instanceof Element && el.closest(".composer") !== null;
-    const update = () =>
-      setLift(inComposer(document.activeElement) ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0);
-    const onFocusOut = (e: FocusEvent) => {
-      if (!inComposer(e.relatedTarget)) setLift(0);
+    const isField = (el: EventTarget | Element | null) =>
+      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable);
+    const measure = (el: EventTarget | Element | null) => {
+      const up = isField(el) ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      setLift({ toasts: up, composer: inComposer(el) ? up : 0 });
     };
+    const update = () => measure(document.activeElement);
+    const onFocusOut = (e: FocusEvent) => measure(e.relatedTarget); // focus is moving to relatedTarget (null: nowhere)
     update();
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
@@ -229,11 +233,18 @@ export function HomeShell() {
       return false; // 5xx, 408, 429, ...: keep it and try again later
     }
 
-    async function run(): Promise<boolean> {
+    // The loop in progress (if any): a second caller joins it and gets its outcome, not a made-up success.
+    let inflight: Promise<boolean> = Promise.resolve(true);
+    function run(): Promise<boolean> {
       if (running) {
-        again = true;
-        return true; // the loop already going will read the list again
+        again = true; // the loop already going will read the list again
+        return inflight;
       }
+      inflight = loop();
+      return inflight;
+    }
+
+    async function loop(): Promise<boolean> {
       running = true;
       let ok = true;
       try {
@@ -309,10 +320,7 @@ export function HomeShell() {
     [],
   );
 
-  const pulled = usePullToRefresh(
-    () => sync.current(),
-    () => showNotice(copy.actionFailed),
-  );
+  const pulled = usePullToRefresh(() => sync.current());
 
   const flash = useCallback((text: string) => {
     setSaved(text);
@@ -594,7 +602,7 @@ export function HomeShell() {
   }));
 
   return (
-    <main className="home" style={{ "--kb-lift": `${lift}px` } as React.CSSProperties}>
+    <main className="home" style={{ "--kb-lift": `${lift.toasts}px`, "--composer-lift": `${lift.composer}px` } as React.CSSProperties}>
       <PullIndicator {...pulled} />
       <header className="home-head">
         <span className="home-date">{today}</span>

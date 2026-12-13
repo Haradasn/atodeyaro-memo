@@ -5,9 +5,9 @@ const R = 11;
 const LEN = 2 * Math.PI * R;
 
 /** The mark at the top while pulling (a ring drawn in proportion, filled at the threshold) and 「更新中」 after release. */
-export function PullIndicator({ pull, refreshing, announce }: { pull: number; refreshing: boolean; announce: string }) {
+export function PullIndicator({ pull, refreshing, failed, announce }: { pull: number; refreshing: boolean; failed: boolean; announce: string }) {
   const progress = Math.min(pull / PULL_THRESHOLD, 1);
-  const visible = pull > 0 || refreshing;
+  const visible = pull > 0 || refreshing || failed;
   return (
     <>
       <div
@@ -15,12 +15,12 @@ export function PullIndicator({ pull, refreshing, announce }: { pull: number; re
         aria-hidden="true"
         style={{
           opacity: visible ? 1 : 0,
-          transform: `translateY(${refreshing ? 0 : Math.min(pull, PULL_THRESHOLD) * 0.4}px)`,
+          transform: `translateY(${refreshing || failed ? 0 : Math.min(pull, PULL_THRESHOLD) * 0.4}px)`,
           transition: pull > 0 ? "none" : "opacity 0.15s, transform 0.15s",
         }}
       >
-        {refreshing ? (
-          <span className="pull-text">{copy.pullRefreshing}</span>
+        {refreshing || failed ? (
+          <span className="pull-text">{refreshing ? copy.pullRefreshing : copy.actionFailed}</span>
         ) : (
           <svg className="pull-ring" viewBox="0 0 28 28" width="28" height="28">
             <circle

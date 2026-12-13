@@ -6,15 +6,20 @@ import { copy } from "@/copy/ja";
 export const PULL_THRESHOLD = 64;
 const PULL_MAX = 96;
 const INTENT_PX = 10;
+const KEYBOARD_MIN_PX = 100; // the visual viewport is at least this much shorter than the window: the keyboard is up
 const ANNOUNCE_MS = 2000;
 
-/** Anything modal that is open, or a text field being typed in (keyboard up): the page must not react to a pull. */
+/** Anything modal that is open, or a text field being typed in with the keyboard up: the page must not react to a pull. */
 const BLOCKING = 'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"]';
 
 function blocked(): boolean {
   if (document.querySelector(BLOCKING)) return true;
   const el = document.activeElement;
-  return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable);
+  const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable);
+  // A field can stay focused after the keyboard is dismissed (it must not leave the pull dead): the keyboard counts as up
+  // only while it really covers part of the screen.
+  const vv = window.visualViewport;
+  return field && vv !== null && vv.height < window.innerHeight - KEYBOARD_MIN_PX;
 }
 
 type Gesture = { x: number; y: number; pulling: boolean };
@@ -23,16 +28,17 @@ type Gesture = { x: number; y: number; pulling: boolean };
  * Pull down from the very top of the page, release past the threshold, and `refresh` runs (it resolves true when the
  * list was read again). Sideways drags (row swipes), open sheets/menus/dialogs and a focused text field are ignored.
  */
-export function usePullToRefresh(refresh: () => Promise<boolean>, onFailed: () => void) {
+export function usePullToRefresh(refresh: () => Promise<boolean>) {
   const [pull, setPull] = useState(0); // how far the finger has pulled, in px (0 when idle)
   const [refreshing, setRefreshing] = useState(false);
+  const [failed, setFailed] = useState(false); // the last pull could not read the list (shown in the same slot for a moment)
   const [announce, setAnnounce] = useState("");
-  const latest = useRef({ refresh, onFailed });
+  const latest = useRef(refresh);
   const busy = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
-    latest.current = { refresh, onFailed };
+    latest.current = refresh;
   });
 
   useEffect(() => {
@@ -75,15 +81,19 @@ export function usePullToRefresh(refresh: () => Promise<boolean>, onFailed: () =
       setRefreshing(true);
       clearTimeout(timer.current);
       setAnnounce("");
-      latest.current
-        .refresh()
+      setFailed(false);
+      latest
+        .current()
         .catch(() => false)
         .then((ok) => {
           busy.current = false;
           setRefreshing(false);
-          if (!ok) return latest.current.onFailed();
-          setAnnounce(copy.pullDone);
-          timer.current = setTimeout(() => setAnnounce(""), ANNOUNCE_MS);
+          setFailed(!ok);
+          setAnnounce(ok ? copy.pullDone : copy.actionFailed);
+          timer.current = setTimeout(() => {
+            setAnnounce("");
+            setFailed(false);
+          }, ANNOUNCE_MS);
         });
     };
 
@@ -105,5 +115,5 @@ export function usePullToRefresh(refresh: () => Promise<boolean>, onFailed: () =
     };
   }, []);
 
-  return { pull, refreshing, announce };
+  return { pull, refreshing, failed, announce };
 }
