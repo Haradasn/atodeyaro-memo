@@ -260,6 +260,38 @@ describe("整理のつなぎ込み", () => {
     expect((await row(b)).organizeStatus).toBe("failed");
   });
 
+  const hang = () => new Promise<never>(() => {});
+  /** A run that gets killed mid-call: it claims (attempts +1) and never releases. */
+  const killedRun = async (id: string, at: Date) => {
+    const before = (await row(id)).organizeAttempts;
+    void retryStaleOrganize(at);
+    for (let i = 0; i < 200 && (await row(id)).organizeAttempts === before; i++) await new Promise((r) => setTimeout(r, 5));
+  };
+
+  test.each(["pending", "failed"] as const)("落とされた実行を繰り返しても %s は3回で止まる", async (status) => {
+    const db = await getDb();
+    const id = await create("落ちる");
+    const t0 = new Date(Date.now() + 120_000);
+    await db.update(memos).set({ createdAt: new Date(t0.getTime() - 600_000), organizeStatus: status }).where(eq(memos.id, id));
+    const organizer = vi.fn<Organizer>(hang);
+    setOrganizerForTests(organizer);
+    for (let i = 0; i < 5; i++) await killedRun(id, new Date(t0.getTime() + i * 100_000));
+    expect(organizer).toHaveBeenCalledTimes(3);
+    expect((await row(id)).organizeAttempts).toBe(3);
+  });
+
+  test("API キーを後から入れると skipped のメモも整理される", async () => {
+    const db = await getDb();
+    const id = await create("後で整理");
+    await db.update(memos).set({ organizeStatus: "skipped", organizeAttempts: 1 }).where(eq(memos.id, id));
+    setOrganizerForTests(null);
+    await retryStaleOrganize();
+    expect((await row(id)).organizeStatus).toBe("skipped");
+    setOrganizerForTests(async () => okOrganized);
+    await retryStaleOrganize();
+    expect((await row(id)).organizeStatus).toBe("done");
+  });
+
   test("ORGANIZER=fake は決定的な整理を返す", async () => {
     vi.stubEnv("ORGANIZER", "fake");
     const id = await create("あいうえおかきくけこさしすせそたちつてとなにぬねの");
@@ -290,15 +322,27 @@ test("一覧の理由は読む時点で計算される（2日前のメモは『2
   const id = await create("古いメモ");
   await (await getDb())
     .update(memos)
-    .set({ priorityReason: "今日メモした", createdAt: new Date(Date.now() - 2 * 86_400_000) })
+    .set({ priorityReason: "今日メモした", organizeStatus: "done", createdAt: new Date(Date.now() - 2 * 86_400_000) })
     .where(eq(memos.id, id));
   const body = (await (await GET(req("GET"))).json()) as { memos: { id: string; priorityReason: string | null }[] };
   expect(body.memos.find((m) => m.id === id)?.priorityReason).toBe("2日前から残ってる");
 });
 
+test("整理に失敗・スキップしたメモにも理由が付く（pending だけ空）", async () => {
+  const db = await getDb();
+  const [f, k, p] = [await create("f"), await create("k"), await create("p")];
+  await db.update(memos).set({ organizeStatus: "failed" }).where(eq(memos.id, f));
+  await db.update(memos).set({ organizeStatus: "skipped" }).where(eq(memos.id, k));
+  const body = (await (await GET(req("GET"))).json()) as { memos: { id: string; priorityReason: string | null }[] };
+  const reason = (id: string) => body.memos.find((m) => m.id === id)?.priorityReason;
+  expect(reason(f)).toBe("今日メモした");
+  expect(reason(k)).toBe("今日メモした");
+  expect(reason(p)).toBeNull();
+});
+
 test("PATCH: 返す理由は読み出し時に計算し直す（締め切りを付けたら変わる）", async () => {
   const id = await create("a");
-  await (await getDb()).update(memos).set({ priorityReason: "今日メモした" }).where(eq(memos.id, id));
+  await (await getDb()).update(memos).set({ priorityReason: "今日メモした", organizeStatus: "done" }).where(eq(memos.id, id));
   const stale = await (await patch(id, { title: "題" })).json();
   expect(stale.memo.priorityReason).toBe("今日メモした");
   const soon = new Date(Date.now() + 3 * 86_400_000).toISOString();

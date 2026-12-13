@@ -3,10 +3,7 @@ import type { Db } from "@/db/client";
 import { memos, type Memo } from "@/db/schema";
 import { anthropicOrganizer, DEFAULT_CATEGORIES, OrganizeError, type Organized, type Organizer } from "@/ai/organize";
 import { tokyoDate } from "@/ai/prompts/ja";
-import { keyBetween } from "@/lib/sort-key";
-import { compareBase, isPinned, reasonFor, type Rankable } from "@/ranking/rank";
-
-const SHIFT = 2000;
+import { isPinned, placeInList, reasonFor, SHIFT, type Rankable } from "@/ranking/rank";
 
 const toRankable = (m: Memo): Rankable => ({
   id: m.id,
@@ -30,38 +27,12 @@ function acceptableDeadline(s: string | null, createdAt: Date): Date | null {
   return d && tokyoDate(d) >= tokyoDate(createdAt) ? d : null;
 }
 
-/**
- * Where `m` goes among the open memos (`rest` = open list in display order, without `m`):
- * before the first unpinned memo that compareBase puts after it, else after the last unpinned one.
- * The key lies strictly between the two ACTUAL neighbours' keys. Manual positions (expired pins)
- * make the list not compareBase-sorted, and equal neighbour keys leave no room; in that case the
- * neighbour and everything after it (`shiftIds`) must move up by `SHIFT` first (a uniform shift keeps their order).
- */
-export function placeInList(rest: Rankable[], m: Rankable, now: Date): { key: number; shiftIds: string[] } {
-  let nextIdx = rest.findIndex((x) => !isPinned(x, now) && compareBase(m, x, now) < 0);
-  if (nextIdx < 0) {
-    let last = -1;
-    rest.forEach((x, i) => {
-      if (!isPinned(x, now)) last = i;
-    });
-    nextIdx = last + 1;
-  }
-  const prev = nextIdx > 0 ? rest[nextIdx - 1].sortKey : null;
-  const next = nextIdx < rest.length ? rest[nextIdx].sortKey : null;
-  const key = keyBetween(prev, next);
-  if (prev !== null && next !== null && !(prev < key && key < next)) {
-    const shiftIds = rest.slice(nextIdx).map((x) => x.id);
-    return { key: keyBetween(prev, next + SHIFT), shiftIds };
-  }
-  return { key, shiftIds: [] };
-}
-
 const MAX_ATTEMPTS = 3;
 
 /**
  * Organizes one memo and saves the result. Never writes status or rawText, and never overwrites a
  * field named in userEdited. The memo's own row (organize fields + priorityReason + sortKey) is written
- * in ONE UPDATE guarded by "status, userEdited and the four editable columns unchanged since I read them"; if the user edited while
+ * in ONE UPDATE guarded by "status, userEdited and the four editable columns, pinnedUntil and sortKey unchanged since I read them"; if the user edited while
  * the AI was thinking the guard misses, and we re-read and recompute (so `done` never lacks a reason).
  * Neon-http has no transactions, so the only multi-statement part is the neighbour re-spacing, which runs
  * before that UPDATE and is harmless if it is repeated; it assumes a single writer (one user).
@@ -87,7 +58,7 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
     console.error("organize failed", id, e instanceof OrganizeError ? e.reason : ((e as Error)?.name ?? e), status ?? "");
     await db
       .update(memos)
-      .set({ organizeStatus: "failed", organizeAttempts: sql`${memos.organizeAttempts} + 1` })
+      .set({ organizeStatus: "failed" })
       .where(eq(memos.id, id));
     return;
   }
@@ -140,13 +111,15 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
           sql`${memos.category} is not distinct from ${memo.category}::text`,
           sql`${memos.deadline} is not distinct from ${memo.deadline?.toISOString() ?? null}::timestamptz`,
           sql`${memos.effortMinutes} is not distinct from ${memo.effortMinutes}::integer`,
+          sql`${memos.pinnedUntil} is not distinct from ${memo.pinnedUntil?.toISOString() ?? null}::timestamptz`,
+          eq(memos.sortKey, memo.sortKey),
         ),
       )
       .returning({ id: memos.id });
     if (done.length > 0) return;
   }
   // The memo kept changing under us: leave it for the list-time retry.
-  await db.update(memos).set({ organizeStatus: "failed", organizeAttempts: sql`${memos.organizeAttempts} + 1` }).where(eq(memos.id, id));
+  await db.update(memos).set({ organizeStatus: "failed" }).where(eq(memos.id, id));
 }
 
 let testOrganizer: Organizer | null | undefined;

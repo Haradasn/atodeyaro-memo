@@ -19,16 +19,16 @@ test("キーが無ければ null", () => {
   vi.unstubAllEnvs();
 });
 
-test("正常なJSONを読み取り、構造化出力・effort low・max_tokens 1024・既定モデルで呼ぶ", async () => {
+test("正常なJSONを読み取り、構造化出力・effort low・max_tokens 2048、思考オフ・既定モデルで呼ぶ", async () => {
   vi.stubEnv("ANTHROPIC_MODEL", "");
   const { client, create } = fake(reply({}));
   const org = anthropicOrganizer({ client })!;
   expect(await org(input)).toEqual(good);
   const p = create.mock.calls[0][0] as unknown as Record<string, unknown>;
   expect(p.model).toBe("claude-haiku-5-5");
-  expect(p.max_tokens).toBe(1024);
+  expect(p.max_tokens).toBe(2048);
   expect(p).not.toHaveProperty("temperature");
-  expect(p).not.toHaveProperty("thinking");
+  expect(p.thinking).toEqual({ type: "disabled" });
   const oc = p.output_config as { effort: string; format: { type: string; schema: { properties: { category: { enum: string[] } } } } };
   expect(oc.effort).toBe("low");
   expect(oc.format.type).toBe("json_schema");

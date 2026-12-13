@@ -4,6 +4,7 @@ import { createTestDb, type Db } from "@/db/client";
 import { memos } from "@/db/schema";
 import { createMemo, listOpenMemos, setStatus, updateMemo } from "@/memos/repo";
 import { organizeMemo } from "@/ai/run";
+import { moveMemo } from "@/ranking/rank";
 import type { Organized, Organizer } from "@/ai/organize";
 
 const now = new Date("2026-12-13T03:00:00Z"); // 日曜 12:00 Tokyo
@@ -54,10 +55,27 @@ test("organizer が投げたら failed・attempts+1、他の項目は不変", as
   expect(spy).toHaveBeenCalledWith("organize failed", m.id, "Error", "");
   expect(JSON.stringify(spy.mock.calls)).not.toContain("秘密の文面");
   const r = await row(m.id);
-  expect(r).toMatchObject({ organizeStatus: "failed", organizeAttempts: 1, rawText: "秘密の文面", status: "open", title: null, priorityReason: null });
+  expect(r).toMatchObject({ organizeStatus: "failed", organizeAttempts: 0, rawText: "秘密の文面", status: "open", title: null, priorityReason: null });
   await organizeMemo(db, m.id, boom, now);
   spy.mockRestore();
-  expect((await row(m.id)).organizeAttempts).toBe(2);
+  expect((await row(m.id)).organizeAttempts).toBe(0); // attempts are counted once per run by the lease (claim), not here
+});
+
+test("整理中に手で動かしたメモは、整理の位置づけで元に戻されない", async () => {
+  const a = await mk("a");
+  const b = await mk("b");
+  const c = await mk("c");
+  await db.update(memos).set({ deadline: new Date("2026-12-30T14:59:00Z") }).where(eq(memos.id, a.id));
+  await db.update(memos).set({ deadline: new Date("2026-12-31T14:59:00Z") }).where(eq(memos.id, b.id));
+  const moving: Organizer = async () => {
+    await moveMemo(db, c.id, "up", now); // c: [a,b,c] -> [a,c,b]、ピン留め
+    return out({ deadline: "2026-12-14" }); // 整理だけなら c は先頭
+  };
+  await organizeMemo(db, c.id, moving, now);
+  expect((await listOpenMemos(db)).map((m) => m.id)).toEqual([a.id, c.id, b.id]);
+  const r = await row(c.id);
+  expect(r.organizeStatus).toBe("done");
+  expect(r.pinnedUntil).not.toBeNull();
 });
 
 test("done のメモでも status と doneAt は不変、並びは動かない", async () => {

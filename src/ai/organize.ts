@@ -73,12 +73,13 @@ export function responseText(res: Pick<Message, "stop_reason" | "content">): str
 export function anthropicOrganizer(opts: { apiKey?: string; model?: string; client?: MessagesClient } = {}): Organizer | null {
   const apiKey = opts.apiKey ?? process.env.ANTHROPIC_API_KEY;
   if (!opts.client && !apiKey) return null;
-  const client: MessagesClient = opts.client ?? new Anthropic({ apiKey, timeout: 30_000 });
+  const client: MessagesClient = opts.client ?? new Anthropic({ apiKey, timeout: 20_000, maxRetries: 1 });
   const model = opts.model ?? (process.env.ANTHROPIC_MODEL || DEFAULT_MODEL);
   return async (input) => {
     const res = await client.messages.create({
       model,
-      max_tokens: 1024,
+      max_tokens: 2048,
+      thinking: { type: "disabled" },
       system: SYSTEM_PROMPT,
       messages: [{ role: "user", content: buildUserPrompt(input) }],
       output_config: { format: { type: "json_schema", schema: outputSchema(input.categories) }, effort: "low" },
