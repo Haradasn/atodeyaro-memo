@@ -67,6 +67,7 @@ export const copy = {
   passkeyLogin: "Face ID / Touch ID で入る",
   passkeyPasswordLogin: "パスワードで入る",
   passkeyFailed: "うまくいかなかった。パスワードで入って",
+  passkeyRevoked: "この端末のFace IDが使えなくなってた。パスワードで入って",
   passkeyRetry: "うまくいかなかった。もう一度押して",
   passkeyOffer: "次からFace IDで入れるようにする？",
   passkeyOfferYes: "する",

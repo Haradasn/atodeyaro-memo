@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 const PASSWORD = "e2e-password-e2e-password";
+const FLAG = "atodeyaro:passkey:v1";
 const OFFER = "次からFace IDで入れるようにする？";
 
 /** A Chromium virtual authenticator: platform-like, resident keys, user verification always succeeds. */
@@ -26,7 +27,7 @@ async function passwordLogin(page: Page) {
     sessionStorage.clear();
     localStorage.clear();
   });
-  await page.getByRole("button", { name: "パスワードで入る" }).click();
+  await page.reload(); // the cleared storage has no flag: the form is already open
   await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "入る", exact: true }).click();
   await expect(page.getByLabel("メニュー")).toBeVisible();
@@ -65,7 +66,6 @@ test("「あとで」を押すと消え、この端末では次から出ない",
   await page.getByRole("button", { name: "あとで" }).click();
   await expect(page.getByText(OFFER)).toBeHidden();
   await logoutFromMenu(page);
-  await page.getByRole("button", { name: "パスワードで入る" }).click();
   await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
   await page.getByRole("button", { name: "入る", exact: true }).click();
   await expect(page.getByLabel("メニュー")).toBeVisible();
@@ -92,6 +92,7 @@ test("「…」メニューの「Face IDを登録」（終わったものとロ�
 });
 
 test("パスキーの候補をキーボードに出すため、パスワード欄は webauthn 付き（開いたとき）", async ({ page }) => {
+  await page.addInitScript((k) => localStorage.setItem(k, "1"), FLAG);
   await page.goto("/login");
   await expect(page.getByLabel("パスワード", { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "パスワードで入る" }).click();
@@ -189,6 +190,7 @@ test("options の取得中にボタンを押しても、1つの画面での取�
 });
 
 test("4分たって options を取り直すと、待機中のオートフィルも新しいチャレンジでやり直す", async ({ page }) => {
+  await page.addInitScript((k) => localStorage.setItem(k, "1"), FLAG);
   await page.addInitScript(() => {
     const w = window as unknown as { __gets: { mediation?: string; challenge: string; signal?: AbortSignal }[] };
     w.__gets = [];
@@ -222,4 +224,83 @@ test("4分たって options を取り直すと、待機中のオートフィル�
     .toBe(issued[1]);
   const cond = (await gets()).filter((g) => g.m === "conditional");
   expect(cond.some((g) => g.c === issued[0] && g.aborted)).toBe(true); // the old challenge's ceremony was ended
+});
+
+test("端末にパスキーのしるしが無いと、パスワード欄が最初から開き、Face ID は下の副ボタン", async ({ page }) => {
+  await page.goto("/login");
+  await page.evaluate((k) => localStorage.removeItem(k), FLAG);
+  await page.reload();
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "パスワードで入る" })).toHaveCount(0);
+  const sub = page.getByRole("button", { name: "Face ID / Touch ID で入る" });
+  await expect(sub).toBeVisible();
+  await expect(sub).toHaveClass(/login-alt/);
+});
+
+test("Face ID の確認が終わらなくても「パスワードで入る」で開いて、パスワードで入れる", async ({ page }) => {
+  await page.addInitScript((k) => localStorage.setItem(k, "1"), FLAG);
+  await page.goto("/login");
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const orig = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = (o) => (o?.mediation === "conditional" ? orig(o) : new Promise(() => {}));
+  });
+  const passkey = page.getByRole("button", { name: "Face ID / Touch ID で入る" });
+  await passkey.click();
+  await expect(page.getByRole("button", { name: "確認中…" })).toBeVisible();
+  await page.getByRole("button", { name: "パスワードで入る" }).click();
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeVisible();
+  await expect(passkey).toBeEnabled();
+  await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "入る", exact: true }).click();
+  await expect(page.getByLabel("メニュー")).toBeVisible();
+});
+
+test("Face ID の確認をキャンセルすると、確認中が消えてボタンがまた押せる", async ({ page }) => {
+  await page.addInitScript((k) => localStorage.setItem(k, "1"), FLAG);
+  await page.goto("/login");
+  await page.evaluate(() => {
+    navigator.credentials.get = () => new Promise((_, reject) => setTimeout(() => reject(new DOMException("cancelled", "NotAllowedError")), 1300));
+  });
+  const passkey = page.getByRole("button", { name: "Face ID / Touch ID で入る" });
+  await passkey.click();
+  await expect(page.getByRole("button", { name: "確認中…" })).toBeVisible();
+  await expect(passkey).toBeEnabled({ timeout: 4000 });
+  await expect(page.getByRole("button", { name: "パスワードで入る" })).toBeEnabled();
+});
+
+test("60秒たっても終わらない確認は、確認中を外す", async ({ page }) => {
+  await page.addInitScript((k) => localStorage.setItem(k, "1"), FLAG);
+  await page.clock.install();
+  await page.goto("/login");
+  await page.evaluate(() => {
+    navigator.credentials.get = () => new Promise(() => {});
+  });
+  await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
+  await expect(page.getByRole("button", { name: "確認中…" })).toBeVisible();
+  await page.clock.fastForward("01:05");
+  await expect(page.getByRole("button", { name: "Face ID / Touch ID で入る" })).toBeEnabled();
+});
+
+test("登録するとしるしが付き、次からは Face ID が主ボタンでパスワード欄は閉じている", async ({ page }) => {
+  await passwordLogin(page);
+  expect(await page.evaluate((k) => localStorage.getItem(k), FLAG)).toBeNull();
+  await page.getByRole("button", { name: "する" }).click();
+  await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
+  expect(await page.evaluate((k) => localStorage.getItem(k), FLAG)).toBe("1");
+  await logoutFromMenu(page);
+  await expect(page.getByRole("button", { name: "Face ID / Touch ID で入る" })).toHaveClass(/login-btn-passkey/);
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeHidden();
+});
+
+test("Face ID で入れなかった（401）ら、しるしを消してパスワードを先に出す", async ({ page }) => {
+  await passwordLogin(page);
+  await page.getByRole("button", { name: "する" }).click();
+  await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
+  await logoutFromMenu(page);
+  await page.route("**/api/passkeys/login/verify", (route) => route.fulfill({ status: 401, body: "{}" }));
+  await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
+  await expect(page.locator(".login-msg")).toHaveText("この端末のFace IDが使えなくなってた。パスワードで入って");
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeVisible();
+  expect(await page.evaluate((k) => localStorage.getItem(k), FLAG)).toBeNull();
 });

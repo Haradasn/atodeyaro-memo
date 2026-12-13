@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { copy } from "@/copy/ja";
 import { retryAfterSeconds } from "@/lib/retry-after";
 import { cancelPasskeyPrompt, loginCeremonyActive, loginOptionsStale, loginWithPasskey, preloadPasskeyLib, prefetchLoginOptions } from "@/passkeys/client";
+import { readPasskeyFlag, subscribePasskeyFlag } from "@/passkeys/flag";
 import { OFFER_FLAG, usePasskeySupport } from "@/passkeys/support";
 
 const UNLOCK_KEY = "atodeyaro:login-unlock";
 const DRAW_MS = 350;
 const MAX_WAIT_MS = 300_000;
+const PASSKEY_TIMEOUT_MS = 60_000; // a ceremony that never settles must not hold the screen
 
 function reducedMotion() {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -44,6 +46,8 @@ export default function LoginPage() {
   const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [epoch, setEpoch] = useState(0); // bumped when the sign-in options were renewed: the autofill ceremony restarts on them
   const supported = usePasskeySupport();
+  const hasPasskey = useSyncExternalStore(subscribePasskeyFlag, readPasskeyFlag, () => false);
+  const ceremony = useRef(0); // id of the button-started ceremony whose answer still counts
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLDivElement>(null);
   const msgRef = useRef<HTMLParagraphElement>(null);
@@ -82,7 +86,7 @@ export default function LoginPage() {
 
   const waitSeconds = unlockAt ? Math.max(1, Math.ceil((unlockAt - now) / 1000)) : 0;
   const locked = waitSeconds > 0;
-  const showPassword = !supported || open || locked;
+  const showPassword = !supported || !hasPasskey || open || locked;
 
   // The field is enabled again once the lock lifts: put the cursor back in it.
   const wasLocked = useRef(false);
@@ -142,19 +146,41 @@ export default function LoginPage() {
     };
   }, [supported, showPassword, epoch]);
 
+  function dropPasskeyCeremony() {
+    ceremony.current++; // whatever it answers later is ignored
+    cancelPasskeyPrompt();
+    setPasskeyBusy(false);
+  }
+
   async function passkeyLogin() {
     if (passkeyBusy || success) return;
+    const id = ++ceremony.current;
     setPasskeyBusy(true);
     setMessage(null);
-    const r = await loginWithPasskey(false);
+    const timer = setTimeout(() => {
+      if (ceremony.current === id) dropPasskeyCeremony();
+    }, PASSKEY_TIMEOUT_MS);
+    let r: Awaited<ReturnType<typeof loginWithPasskey>>;
+    try {
+      r = await loginWithPasskey(false);
+    } catch {
+      r = "failed";
+    }
+    clearTimeout(timer);
+    if (ceremony.current !== id) return; // dropped: the password path took over
     setPasskeyBusy(false);
     if (r === "ok") await enter();
     else {
-      if (r === "failed") setMessage(copy.passkeyFailed);
+      if (r === "failed" || r === "revoked") setMessage(r === "revoked" ? copy.passkeyRevoked : copy.passkeyFailed);
       else if (r === "retry") setMessage(copy.passkeyRetry);
       await prefetchLoginOptions(); // a used challenge is gone: get the next one ready
       setEpoch((n) => n + 1); // and the autofill ceremony the tap interrupted starts again
     }
+  }
+
+  function openPassword() {
+    if (passkeyBusy) dropPasskeyCeremony();
+    setOpen(true);
   }
 
   async function submit(e: React.FormEvent) {
@@ -235,13 +261,13 @@ export default function LoginPage() {
         </h1>
         <p className="login-tagline">{copy.loginTagline}</p>
         <form className="login-form" onSubmit={submit}>
-          {supported && (
+          {supported && hasPasskey && (
             <button type="button" className="login-btn login-btn-passkey" disabled={passkeyBusy || success} onClick={() => void passkeyLogin()}>
               {passkeyBusy || success ? copy.loginBusy : copy.passkeyLogin}
             </button>
           )}
-          {supported && !showPassword && (
-            <button type="button" className="login-alt" onClick={() => setOpen(true)}>
+          {supported && hasPasskey && !showPassword && (
+            <button type="button" className="login-alt" onClick={openPassword}>
               {copy.passkeyPasswordLogin}
             </button>
           )}
@@ -273,6 +299,11 @@ export default function LoginPage() {
                 {label}
               </button>
             </>
+          )}
+          {supported && !hasPasskey && (
+            <button type="button" className="login-alt" disabled={passkeyBusy || success} onClick={() => void passkeyLogin()}>
+              {passkeyBusy || success ? copy.loginBusy : copy.passkeyLogin}
+            </button>
           )}
           <p ref={msgRef} className="login-msg" role="alert">
             {message}
