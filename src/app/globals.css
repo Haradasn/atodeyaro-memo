@@ -1,0 +1,71 @@
+:root {
+  --action: #2f6f5e;
+  --ai: #3b4a7a;
+  --deadline: #a2561c;
+  --bg: #f6f7f4;
+  --text: #1d2420;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --action: #7cc4ad;
+    --ai: #a9b6ec;
+    --deadline: #e3a06b;
+    --bg: #141917;
+    --text: #e6ebe7;
+  }
+}
+
+:root[data-theme="dark"] {
+  --action: #7cc4ad;
+  --ai: #a9b6ec;
+  --deadline: #e3a06b;
+  --bg: #141917;
+  --text: #e6ebe7;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family:
+    system-ui, -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", Meiryo,
+    sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  -webkit-text-size-adjust: 100%;
+}
+
+.row-title {
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.meta {
+  font-size: 13px;
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  font-size: max(16px, 1em);
+}
