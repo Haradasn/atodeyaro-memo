@@ -1,0 +1,74 @@
+# あとでやろメモ
+
+思いついたことを音声や文字で素早く書き留め、あとで見返して片づけるための個人用のメモ・ToDo アプリです。
+Next.js の PWA として動き、iPhone のショートカットから音声を送って保存します。
+
+## デプロイ
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Haradasn/atodeyaro-memo&env=DATABASE_URL,APP_PASSWORD,SESSION_SECRET,API_TOKEN)
+
+ボタンから Vercel にプロジェクトを作るときに、下の環境変数の入力を求められます。
+
+### 環境変数
+
+| 名前 | 内容 |
+| --- | --- |
+| `DATABASE_URL` | Postgres の接続文字列。本番は Neon を使います。ローカルで試すだけなら `pglite:memory`（メモリ上の一時的なDB。再起動すると消えます） |
+| `APP_PASSWORD` | Web 画面にログインするときのパスワード。16文字以上 |
+| `SESSION_SECRET` | ログインの Cookie に署名する秘密の文字列。32文字以上のランダムな値を使います |
+| `API_TOKEN` | ショートカットから API を呼ぶための Bearer トークン。32文字以上（短いと使えません） |
+
+- パスワードとトークンは自分で考えず、パスワードマネージャーや `openssl rand -base64 32` で作った値を使ってください。パスワードは1つを共有して公開のネットに出すので、短い値は総当たりで破られます。次の長さに足りないと、ログインは 500 で断られ、サーバーのログに理由が出ます。
+  - `APP_PASSWORD`: 16文字以上
+  - `SESSION_SECRET`、`API_TOKEN`: 32文字以上
+- Vercel の Firewall で `POST /api/login` に回数制限（レート制限）のルールを入れることをおすすめします。
+- ログインを全て無効にするには `SESSION_SECRET` を別の値に変えます。変えると、既存の Cookie はすべて使えなくなります。
+- `API_TOKEN` を変えたら、ショートカットに入れた値も書き換えてください。
+
+### Neon の用意
+
+1. Vercel のプロジェクトで Marketplace から Neon を追加する（または neon.tech でデータベースを作る）。
+2. 接続文字列を `DATABASE_URL` に設定する。
+3. テーブルを作る。手元で次を実行します。
+
+   ```bash
+   DATABASE_URL='postgres://...' npm run db:migrate
+   ```
+
+## ローカルで動かす
+
+```bash
+npm install
+cp .env.example .env.local   # DATABASE_URL=pglite:memory のままでも動きます
+npm run dev
+```
+
+## ホーム画面への追加（iPhone）
+
+ログインの Cookie は HTTPS でだけ送られるので、デプロイした HTTPS の URL を Safari で開いてください。
+
+1. Safari で `{BASE_URL}` を開き、`APP_PASSWORD` でログインする。
+2. 共有ボタン → 「ホーム画面に追加」。
+3. ホーム画面のアイコンから開く。
+
+## ショートカット
+
+iPhone のショートカットから音声を送る手順は [docs/shortcut.md](docs/shortcut.md) にあります。
+送る前に端末内の未送信ファイルへ書き、最後に同じキーで再送して消します。通信がなくても吹き込みは残り、次に使ったときに送られます。
+
+## 性能
+
+- 目標: `POST /api/memos` の応答時間が p95 で 500ms 以内
+- 計測方法: `BASE_URL=https://... API_TOKEN=... npx tsx scripts/measure-capture.ts`（20回送信し、作ったメモは `dropped` にして片づけます）
+- 結果: 計測待ち（デプロイ後に計測して記録します）
+
+## スクリプト
+
+| コマンド | 内容 |
+| --- | --- |
+| `npm run dev` | 開発サーバー |
+| `npm run build` | 本番ビルド |
+| `npm test` | 単体テスト |
+| `npm run e2e` | ブラウザでのテスト |
+| `npm run db:generate` | マイグレーションの生成 |
+| `npm run db:migrate` | マイグレーションの適用 |
