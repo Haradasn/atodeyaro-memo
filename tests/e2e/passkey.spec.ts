@@ -1,0 +1,128 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+const PASSWORD = "e2e-password-e2e-password";
+const OFFER = "次からFace IDで入れるようにする？";
+
+/** A Chromium virtual authenticator: platform-like, resident keys, user verification always succeeds. */
+async function addAuthenticator(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2",
+      transport: "internal",
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+}
+
+async function passwordLogin(page: Page) {
+  await page.goto("/login");
+  await page.evaluate(() => {
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+  await page.getByRole("button", { name: "パスワードで入る" }).click();
+  await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "入る", exact: true }).click();
+  await expect(page.getByLabel("メニュー")).toBeVisible();
+}
+
+async function logoutFromMenu(page: Page) {
+  await page.getByLabel("メニュー").click();
+  await page.getByRole("menuitem", { name: "ログアウト" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+}
+
+test.beforeEach(async ({ page }) => {
+  await addAuthenticator(page);
+});
+
+test("パスワードで入る → 登録 → ログアウト → Face IDで入ってホームに着く", async ({ page }) => {
+  await passwordLogin(page);
+  await expect(page.getByText(OFFER)).toBeVisible();
+  await page.getByRole("button", { name: "する" }).click();
+  await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
+  await expect(page.getByText(OFFER)).toBeHidden();
+
+  await logoutFromMenu(page);
+  await expect(page.getByRole("button", { name: "Face ID / Touch ID で入る" })).toBeVisible();
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeHidden();
+  await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByLabel("メニュー")).toBeVisible();
+  // it is a real session: the API accepts the cookie
+  expect((await page.request.get("/api/memos")).ok()).toBe(true);
+});
+
+test("「あとで」を押すと消え、この端末では次から出ない", async ({ page }) => {
+  await passwordLogin(page);
+  await expect(page.getByText(OFFER)).toBeVisible();
+  await page.getByRole("button", { name: "あとで" }).click();
+  await expect(page.getByText(OFFER)).toBeHidden();
+  await logoutFromMenu(page);
+  await page.getByRole("button", { name: "パスワードで入る" }).click();
+  await page.getByLabel("パスワード", { exact: true }).fill(PASSWORD);
+  await page.getByRole("button", { name: "入る", exact: true }).click();
+  await expect(page.getByLabel("メニュー")).toBeVisible();
+  await expect(page.getByText(OFFER)).toBeHidden();
+});
+
+test("案内はパスワードで入った直後だけ（APIでログインして開いても出ない）", async ({ page }) => {
+  const res = await page.request.post("/api/login", { data: { password: PASSWORD } });
+  expect(res.ok()).toBe(true);
+  await page.goto("/");
+  await expect(page.getByLabel("メニュー")).toBeVisible();
+  await expect(page.getByText(OFFER)).toBeHidden();
+});
+
+test("「…」メニューの「Face IDを登録」（終わったものとログアウトの間）から登録できる", async ({ page }) => {
+  const res = await page.request.post("/api/login", { data: { password: PASSWORD } });
+  expect(res.ok()).toBe(true);
+  await page.goto("/");
+  await page.getByLabel("メニュー").click();
+  const items = await page.getByRole("menuitem").allTextContents();
+  expect(items).toEqual(["終わったもの", "Face IDを登録", "ログアウト"]);
+  await page.getByRole("menuitem", { name: "Face IDを登録" }).click();
+  await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
+});
+
+test("パスキーの候補をキーボードに出すため、パスワード欄は webauthn 付き（開いたとき）", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByLabel("パスワード", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "パスワードで入る" }).click();
+  await expect(page.getByLabel("パスワード", { exact: true })).toHaveAttribute("autocomplete", "current-password webauthn");
+});
+
+test("WebAuthn が無い端末では Face ID のボタンは出ず、パスワード欄が最初から開いている", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "PublicKeyCredential", { value: undefined, configurable: true });
+  });
+  await page.goto("/login");
+  await expect(page.getByLabel("パスワード", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Face ID / Touch ID で入る" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "パスワードで入る" })).toHaveCount(0);
+});
+
+test("Face ID の確認をやめても（キャンセル）何も表示しない", async ({ page }) => {
+  await page.goto("/login");
+  await page.evaluate(() => {
+    navigator.credentials.get = () => Promise.reject(new DOMException("cancelled", "NotAllowedError"));
+  });
+  await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
+  await expect(page.locator(".login-msg")).toHaveText("");
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test("サーバーが断ると「うまくいかなかった。パスワードで入って」", async ({ page }) => {
+  await page.route("**/api/passkeys/login/verify", (route) => route.fulfill({ status: 401, body: "{}" }));
+  await page.goto("/login");
+  // no passkey exists for this authenticator, so make the browser produce a response the server then refuses
+  await page.route("**/api/passkeys/login/options", (route) => route.fulfill({ status: 500, body: "{}" }));
+  await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
+  await expect(page.locator(".login-msg")).toHaveText("うまくいかなかった。パスワードで入って");
+});

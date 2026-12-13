@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import { retryAfterSeconds } from "@/lib/retry-after";
+import { cancelPasskeyPrompt, loginWithPasskey } from "@/passkeys/client";
+import { OFFER_FLAG, usePasskeySupport } from "@/passkeys/support";
 
 const UNLOCK_KEY = "atodeyaro:login-unlock";
 const DRAW_MS = 350;
@@ -38,6 +40,9 @@ export default function LoginPage() {
   const [success, setSuccess] = useState(false);
   const [unlockAt, setUnlockAt] = useState(0);
   const [now, setNow] = useState(0);
+  const [open, setOpen] = useState(false); // the password form was unfolded by hand
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const supported = usePasskeySupport();
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLDivElement>(null);
   const msgRef = useRef<HTMLParagraphElement>(null);
@@ -64,7 +69,6 @@ export default function LoginPage() {
         setUnlockAt(0);
         setMessage((m) => (m === copy.loginTooMany ? null : m));
         writeUnlock(null);
-        setTimeout(() => input.current?.focus(), 0); // the field is enabled again on the next render
       }
     };
     const id = setInterval(tick, 250);
@@ -77,6 +81,45 @@ export default function LoginPage() {
 
   const waitSeconds = unlockAt ? Math.max(1, Math.ceil((unlockAt - now) / 1000)) : 0;
   const locked = waitSeconds > 0;
+  const showPassword = !supported || open || locked;
+
+  // The field is enabled again once the lock lifts: put the cursor back in it.
+  const wasLocked = useRef(false);
+  useEffect(() => {
+    if (wasLocked.current && !locked) input.current?.focus();
+    wasLocked.current = locked;
+  }, [locked]);
+
+  async function enter() {
+    setSuccess(true);
+    await new Promise((r) => setTimeout(r, reducedMotion() ? 0 : DRAW_MS));
+    window.location.replace("/");
+  }
+
+  // Conditional UI: while the password field is on screen the keyboard can offer the passkey.
+  useEffect(() => {
+    if (!supported || !showPassword) return;
+    let live = true;
+    void loginWithPasskey(true).then((r) => {
+      if (!live) return;
+      if (r === "ok") void enter();
+      else if (r === "failed") setMessage(copy.passkeyFailed);
+    });
+    return () => {
+      live = false;
+      cancelPasskeyPrompt();
+    };
+  }, [supported, showPassword]);
+
+  async function passkeyLogin() {
+    if (passkeyBusy || success) return;
+    setPasskeyBusy(true);
+    setMessage(null);
+    const r = await loginWithPasskey(false);
+    setPasskeyBusy(false);
+    if (r === "ok") await enter();
+    else if (r === "failed") setMessage(copy.passkeyFailed);
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -97,9 +140,12 @@ export default function LoginPage() {
       return;
     }
     if (res.ok) {
-      setSuccess(true);
-      await new Promise((r) => setTimeout(r, reducedMotion() ? 0 : DRAW_MS));
-      window.location.replace("/");
+      try {
+        sessionStorage.setItem(OFFER_FLAG, "1"); // the home offers to register a passkey, once
+      } catch {
+        /* no offer then */
+      }
+      await enter();
       return;
     }
     if (res.status === 401) {
@@ -153,36 +199,45 @@ export default function LoginPage() {
         </h1>
         <p className="login-tagline">{copy.loginTagline}</p>
         <form className="login-form" onSubmit={submit}>
-          <input type="text" name="username" autoComplete="username" value="me" readOnly hidden />
-          <div ref={field} className={`login-field${wrong ? " is-wrong" : ""}`}>
-            <input
-              ref={input}
-              className="login-input"
-              type={shown ? "text" : "password"}
-              name="password"
-              aria-label={copy.loginPassword}
-              placeholder={copy.loginPassword}
-              autoComplete="current-password"
-              autoFocus
-              value={password}
-              disabled={locked}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                setWrong(false);
-              }}
-            />
-            <button
-              type="button"
-              className="login-toggle"
-              aria-label={shown ? copy.loginHideLabel : copy.loginShowLabel}
-              aria-pressed={shown}
-              onClick={() => setShown((s) => !s)}>
-              {shown ? copy.loginHide : copy.loginShow}
+          {supported && (
+            <button type="button" className="login-btn login-btn-passkey" disabled={passkeyBusy || success} onClick={() => void passkeyLogin()}>
+              {passkeyBusy || success ? copy.loginBusy : copy.passkeyLogin}
             </button>
-          </div>
-          <button type="submit" className={`login-btn${locked ? " is-locked" : ""}`} disabled={busy || locked || success || password === ""}>
-            {label}
-          </button>
+          )}
+          {supported && !showPassword && (
+            <button type="button" className="login-alt" onClick={() => setOpen(true)}>
+              {copy.passkeyPasswordLogin}
+            </button>
+          )}
+          {showPassword && (
+            <>
+              <input type="text" name="username" autoComplete="username" value="me" readOnly hidden />
+              <div ref={field} className={`login-field${wrong ? " is-wrong" : ""}`}>
+                <input
+                  ref={input}
+                  className="login-input"
+                  type={shown ? "text" : "password"}
+                  name="password"
+                  aria-label={copy.loginPassword}
+                  placeholder={copy.loginPassword}
+                  autoComplete="current-password webauthn"
+                  autoFocus
+                  value={password}
+                  disabled={locked}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setWrong(false);
+                  }}
+                />
+                <button type="button" className="login-toggle" aria-label={copy.loginShowLabel} aria-pressed={shown} onClick={() => setShown((s) => !s)}>
+                  {shown ? copy.loginHide : copy.loginShow}
+                </button>
+              </div>
+              <button type="submit" className={`login-btn${locked ? " is-locked" : ""}`} disabled={busy || locked || success || password === ""}>
+                {label}
+              </button>
+            </>
+          )}
           <p ref={msgRef} className="login-msg" role="alert">
             {message}
           </p>

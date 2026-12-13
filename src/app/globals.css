@@ -927,7 +927,7 @@ button {
 
 .login-btn {
   height: 52px;
-  border: 0;
+  border: 1px solid transparent; /* same box in every state, so the locked look never changes the height */
   border-radius: 14px;
   background: var(--action);
   color: var(--bg);
@@ -948,7 +948,23 @@ button {
   opacity: 1;
   background: var(--surface);
   color: var(--text);
-  border: 1px solid var(--line);
+  border-color: var(--line);
+}
+
+.login-btn-passkey {
+  margin-bottom: 4px;
+}
+
+.login-alt {
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 15px;
+}
+
+.login-alt:active {
+  background: var(--surface-press);
 }
 
 .login-msg {
@@ -1348,4 +1364,44 @@ button {
 .hsearch-clear:focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 2px;
+}
+
+/* Offer to register a passkey (home, once after a password login) */
+.passkey-offer {
+  margin: 0 0 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.passkey-offer-text {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.passkey-offer-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.passkey-offer-btn {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.passkey-offer-btn:disabled {
+  opacity: 0.5;
+}
+
+.passkey-offer-yes {
+  border-color: transparent;
+  background: var(--action);
+  color: var(--bg);
+  font-weight: 600;
 }

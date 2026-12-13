@@ -29,6 +29,13 @@
       "when": 1797150411354,
       "tag": "0003_equal_cargill",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797153877437,
+      "tag": "0004_sticky_purifiers",
+      "breakpoints": true
     }
   ]
 }

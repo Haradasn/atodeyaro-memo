@@ -52,3 +52,16 @@ export const events = pgTable("events", {
 export type Memo = typeof memos.$inferSelect;
 export type NewMemo = typeof memos.$inferInsert;
 export type MemoEvent = typeof events.$inferSelect;
+
+/** WebAuthn credentials (single user). Binary values are base64url text; transports are comma-joined. */
+export const passkeys = pgTable("passkeys", {
+  id: text("id").primaryKey(),
+  publicKey: text("public_key").notNull(),
+  counter: integer("counter").notNull().default(0),
+  transports: text("transports").notNull().default(""),
+  name: text("name").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+});
+
+export type Passkey = typeof passkeys.$inferSelect;

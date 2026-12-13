@@ -3,11 +3,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { categoryOrder, copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
+import { registerPasskey } from "@/passkeys/client";
+import { OFFER_FLAG, OFFER_LATER, usePasskeySupport } from "@/passkeys/support";
 import { readCachedList, readView, writeCachedList, writeView, type View } from "./cache";
 import { Composer } from "./Composer";
 import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { MemoSheet } from "./MemoSheet";
+import { PasskeyOffer } from "./PasskeyOffer";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
 import { PERMANENT, requestOp } from "./sendStatus";
 import { UndoToast } from "./UndoToast";
@@ -48,6 +51,17 @@ function formatToday(): string {
   return `${get("month")}/${get("day")}(${get("weekday")})`;
 }
 
+/** Reads (and always clears) the flag a password login left; true if the offer should show on this device. */
+function takePasskeyOffer(): boolean {
+  try {
+    const flagged = sessionStorage.getItem(OFFER_FLAG) !== null;
+    sessionStorage.removeItem(OFFER_FLAG);
+    return flagged && localStorage.getItem(OFFER_LATER) === null;
+  } catch {
+    return false;
+  }
+}
+
 const noopSubscribe = () => () => {};
 
 const bySortKey = (a: MemoDTO, b: MemoDTO) => a.sortKey - b.sortKey;
@@ -84,6 +98,9 @@ export function HomeShell() {
   const [episode, setEpisode] = useState(0); // bumped when a memo is saved: a new pending episode, a fresh poll budget
   const [now, setNow] = useState(0); // when the list on screen was fetched (pins are judged against it)
   const [leaving, setLeaving] = useState(false); // a logout is in progress
+  const [offer, setOffer] = useState(false); // the one-time 「Face IDで入れるようにする？」 card
+  const [registering, setRegistering] = useState(false);
+  const passkeys = usePasskeySupport();
   // Memos just completed from the circle: already queued, but kept on screen while the check is drawn.
   const [fading, setFading] = useState<MemoDTO[]>([]);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -272,6 +289,32 @@ export function HomeShell() {
     savedTimer.current = setTimeout(() => setSaved(null), SAVED_MS);
   }, []);
 
+  // Right after a password login, offer Face ID once. (Read in a timeout so a dev double-mount does not eat the flag.)
+  useEffect(() => {
+    const id = setTimeout(() => {
+      if (passkeys && takePasskeyOffer()) setOffer(true);
+    }, 0);
+    return () => clearTimeout(id);
+  }, [passkeys]);
+
+  const registerFaceId = useCallback(async () => {
+    setRegistering(true);
+    const r = await registerPasskey();
+    setRegistering(false);
+    setOffer(false);
+    if (r === "ok") flash(copy.passkeyRegistered);
+    else if (r === "failed") showNotice(copy.passkeyRegisterFailed);
+  }, [flash, showNotice]);
+
+  const offerLater = useCallback(() => {
+    setOffer(false);
+    try {
+      localStorage.setItem(OFFER_LATER, "1");
+    } catch {
+      /* the card may then come back after the next password login */
+    }
+  }, []);
+
   const onSaved = useCallback(
     (memo: MemoDTO) => {
       generation.current++;
@@ -450,8 +493,10 @@ export function HomeShell() {
       <header className="home-head">
         <span className="home-date">{today}</span>
         {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
-        <HeaderMenu onBusy={setLeaving} onFailed={() => showNotice(copy.logoutFailed)} />
+        <HeaderMenu onBusy={setLeaving} onFailed={() => showNotice(copy.logoutFailed)} onPasskey={() => void registerFaceId()} />
       </header>
+
+      {offer && <PasskeyOffer busy={registering} onYes={() => void registerFaceId()} onLater={offerLater} />}
 
       {base && shown && shown.length === 0 && (
         <div className="home-empty">
