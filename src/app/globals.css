@@ -53,6 +53,7 @@ html {
 
 body {
   margin: 0;
+  overscroll-behavior-y: none; /* no rubber-band: fixed elements (the composer) must not sway with it */
   background: var(--bg);
   color: var(--text);
   font-family:
@@ -82,6 +83,40 @@ button {
 }
 
 /* Home */
+.home,
+.history {
+  overscroll-behavior-y: contain;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pull {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  color: var(--action);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pull-ring {
+    display: none; /* no drawn mark: only the 「更新中」 text */
+  }
+}
+
 .home {
   max-width: 560px;
   margin: 0 auto;

@@ -50,6 +50,8 @@ export const copy = {
   sendTooLong: "長すぎて送れない。短くして",
   createDiscarded: "送れなかったメモがあった",
   actionFailed: "うまくいかなかった",
+  pullRefreshing: "更新中",
+  pullDone: "更新した",
   composerPlaceholder: "メモする…",
   loginPassword: "パスワード",
   loginSubmit: "入る",

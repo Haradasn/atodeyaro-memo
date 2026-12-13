@@ -12,6 +12,8 @@ import { copy, reasonCopy } from "@/copy/ja";
 import { UndoToast } from "@/home/UndoToast";
 import { enqueue, flush, pending, type OutboxOp } from "@/home/outbox";
 import { PERMANENT, requestOp } from "@/home/sendStatus";
+import { PullIndicator } from "@/home/PullIndicator";
+import { usePullToRefresh } from "@/home/usePullToRefresh";
 import { readHistoryCache, writeHistoryCache, type HistoryPage } from "./cache";
 import {
   byClosedDesc,
@@ -215,7 +217,7 @@ export function HistoryShell() {
   const statsRef = useRef<WeekStats | null>(null);
   const firstCursor = useRef<string | null>(null); // the cursor that follows the first page (what the device copy needs)
   const searchInput = useRef<HTMLInputElement>(null);
-  const refresh = useRef<() => void>(() => {});
+  const refresh = useRef<() => Promise<boolean>>(async () => true); // resolves false when the list could not be read
   const loadMore = useRef<() => void>(() => {});
   const sendQueueRef = useRef<() => void>(() => {});
   const loadedKey = useRef<string | null>(null);
@@ -223,6 +225,11 @@ export function HistoryShell() {
   const sentinel = useRef<HTMLDivElement>(null);
   const cursorRef = useRef<string | null>(null);
   const keyRef = useRef({ kind, query });
+  // A failed read with rows on screen is silent here (offline is normal); with nothing on screen the page says so itself.
+  const pulled = usePullToRefresh(
+    () => refresh.current(),
+    () => {},
+  );
 
   useEffect(() => {
     itemsRef.current = items;
@@ -299,7 +306,7 @@ export function HistoryShell() {
       return round;
     };
 
-    async function run() {
+    async function run(): Promise<boolean> {
       pageCtl.current?.abort();
       const ctl = new AbortController();
       pageCtl.current = ctl;
@@ -314,19 +321,22 @@ export function HistoryShell() {
       setFailed(false);
       setMoreFailed(false);
       await sendQueue();
-      if (cancelled || ctl.signal.aborted) return;
+      if (cancelled || ctl.signal.aborted) return true;
       try {
         const p = new URLSearchParams({ kind: k, limit: String(PAGE) });
         if (q) p.set("q", q);
         const res = await fetch(`/api/history?${p}`, { signal: ctl.signal });
-        if (res.status === 401) return toLogin();
+        if (res.status === 401) {
+          toLogin();
+          return true;
+        }
         if (!res.ok) throw new Error(String(res.status));
         const body = (await res.json()) as {
           items: HistoryItem[];
           nextCursor: string | null;
           stats?: WeekStats;
         };
-        if (cancelled || ctl.signal.aborted) return;
+        if (cancelled || ctl.signal.aborted) return true;
         const fresh = withoutRestored(body.items);
         let merged = fresh;
         let cursor = body.nextCursor;
@@ -357,10 +367,12 @@ export function HistoryShell() {
             stats: body.stats,
           });
         }
+        return true;
       } catch {
-        if (cancelled || ctl.signal.aborted) return;
+        if (cancelled || ctl.signal.aborted) return true;
         // Offline with the right rows on screen is normal; with nothing (or the wrong rows), say so.
         if (!itemsRef.current || !sameKey) setFailed(true);
+        return false;
       }
     }
 
@@ -397,19 +409,20 @@ export function HistoryShell() {
       }
     }
 
-    refresh.current = () => void run();
+    refresh.current = run;
     loadMore.current = () => void more();
     sendQueueRef.current = () => void sendQueue();
+    const onOnline = () => void run();
     const onVisible = () => {
       if (document.visibilityState === "visible") void run();
     };
     void run();
-    window.addEventListener("online", refresh.current);
+    window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       pageCtl.current?.abort();
-      window.removeEventListener("online", refresh.current);
+      window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [ready, kind, query, toLogin]);
@@ -530,7 +543,7 @@ export function HistoryShell() {
       status: item.status,
       closedAt: item.closedAt,
     });
-    refresh.current(); // sends the queue, then reads the list again: no read that began earlier can leave it out
+    void refresh.current(); // sends the queue, then reads the list again: no read that began earlier can leave it out
   }
 
   const groups: { key: string; label: string; items: HistoryItem[] }[] = [];
@@ -554,6 +567,7 @@ export function HistoryShell() {
 
   return (
     <main className="history">
+      <PullIndicator {...pulled} />
       <header className="history-head">
         <Link
           href="/"
@@ -687,7 +701,7 @@ export function HistoryShell() {
           <button
             type="button"
             className="hmore"
-            onClick={() => refresh.current()}
+            onClick={() => void refresh.current()}
           >
             {copy.historyLoadFailed}
           </button>
