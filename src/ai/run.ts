@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { memos, type Memo } from "@/db/schema";
+import { clarifications, memos, type Memo } from "@/db/schema";
 import { anthropicOrganizer, DEFAULT_CATEGORIES, OrganizeError, type Organized, type Organizer } from "@/ai/organize";
 import { tokyoDate } from "@/ai/prompts/ja";
 import { isPinned, placeInList, reasonFor, SHIFT, type Rankable } from "@/ranking/rank";
@@ -49,9 +49,17 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
     return;
   }
 
+  const [answered] = await db
+    .select({ question: clarifications.question, answer: clarifications.answer })
+    .from(clarifications)
+    .where(and(eq(clarifications.memoId, id), eq(clarifications.status, "answered")));
+  const clarification = answered?.answer ? { question: answered.question, answer: answered.answer } : null;
+
   let result: Organized;
   try {
-    result = await organizer({ rawText: first.rawText, place: first.place, createdAt: first.createdAt, now, categories: DEFAULT_CATEGORIES });
+    result = await organizer({ rawText: first.rawText, place: first.place, createdAt: first.createdAt, now, categories: DEFAULT_CATEGORIES, clarification });
+    // Once answered, the memo is no longer ambiguous (and is never asked about again).
+    if (clarification) result = { ...result, ambiguousTerms: [], clarifyQuestion: null };
   } catch (e) {
     // Log the cause only (never the memo text).
     const status = (e as { status?: number } | null)?.status;
@@ -129,14 +137,18 @@ export function setOrganizerForTests(o: Organizer | null | undefined) {
 }
 
 /** Deterministic stand-in for e2e (ORGANIZER=fake). Never touches the network. */
-export const fakeOrganizer: Organizer = async ({ rawText }) => ({
-  title: `${[...rawText].slice(0, 20).join("")}（整理済み）`,
-  category: "その他",
-  deadline: null,
-  effortMinutes: 30,
-  ambiguousTerms: [],
-  clarifyQuestion: null,
-});
+export const fakeOrganizer: Organizer = async ({ rawText, clarification }) => {
+  // 「例の」 makes the memo ambiguous (until it is answered), so e2e can reach the night review's questions.
+  const ambiguous = !clarification && rawText.includes("例の");
+  return {
+    title: clarification ? `${[...clarification.answer].slice(0, 20).join("")}（回答済み）` : `${[...rawText].slice(0, 20).join("")}（整理済み）`,
+    category: "その他",
+    deadline: null,
+    effortMinutes: 30,
+    ambiguousTerms: ambiguous ? ["例の"] : [],
+    clarifyQuestion: ambiguous ? `「${rawText}」の「例の」って、どれのこと？` : null,
+  };
+};
 
 export function currentOrganizer(): Organizer | null {
   if (testOrganizer !== undefined) return testOrganizer;

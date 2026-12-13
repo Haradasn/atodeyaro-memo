@@ -86,7 +86,7 @@ test("「…」メニューの「Face IDを登録」（終わったものとロ�
   await page.goto("/");
   await page.getByLabel("メニュー").click();
   const items = await page.getByRole("menuitem").allTextContents();
-  expect(items).toEqual(["終わったもの", "Face IDを登録", "ログアウト"]);
+  expect(items).toEqual(["夜の総括", "終わったもの", "Face IDを登録", "ログアウト"]);
   await page.getByRole("menuitem", { name: "Face IDを登録" }).click();
   await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
 });
