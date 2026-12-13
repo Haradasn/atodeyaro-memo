@@ -11,6 +11,8 @@ import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { MemoSheet } from "./MemoSheet";
 import { PasskeyOffer } from "./PasskeyOffer";
+import { NotifyOffer } from "./NotifyOffer";
+import { enablePush, NOTIFY_LATER, pushState, sendTestPush, type PushState } from "@/notify/client";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
 import { PERMANENT, requestOp } from "./sendStatus";
 import { UndoToast } from "./UndoToast";
@@ -101,6 +103,10 @@ export function HomeShell() {
   const [offer, setOffer] = useState(false); // the one-time 「Face IDで入れるようにする？」 card
   const [registering, setRegistering] = useState(false);
   const passkeys = usePasskeySupport();
+  const [push, setPush] = useState<PushState | null>(null);
+  const [notifyCard, setNotifyCard] = useState(false);
+  const [enabling, setEnabling] = useState(false);
+  const [wantOpen, setWantOpen] = useState<string | null>(null); // ?memo=<id> from a reminder notification
   // Memos just completed from the circle: already queued, but kept on screen while the check is drawn.
   const [fading, setFading] = useState<MemoDTO[]>([]);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -323,6 +329,68 @@ export function HomeShell() {
     }
   }, []);
 
+  // Push: learn this device's state; offer it once on the home (not again after 「あとで」).
+  useEffect(() => {
+    let alive = true;
+    void pushState().then((st) => {
+      if (!alive) return;
+      setPush(st);
+      let later = false;
+      try {
+        later = localStorage.getItem(NOTIFY_LATER) !== null;
+      } catch {
+        /* treat as not dismissed */
+      }
+      setNotifyCard(st === "off" && !later);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const turnOnPush = useCallback(async () => {
+    if (push === "install") return showNotice(copy.notifyInstall);
+    if (push === "denied") return showNotice(copy.notifyDenied);
+    setEnabling(true);
+    const r = await enablePush();
+    setEnabling(false);
+    if (r === "on") {
+      setPush("on");
+      setNotifyCard(false);
+      flash(copy.notifyEnabled);
+    } else if (r === "denied") {
+      setPush("denied");
+      setNotifyCard(false);
+      showNotice(copy.notifyDenied);
+    } else showNotice(copy.notifyFailed);
+  }, [push, flash, showNotice]);
+
+  const testPush = useCallback(async () => {
+    const n = await sendTestPush();
+    if (n === null) showNotice(copy.actionFailed);
+    else if (n === 0) {
+      setPush("off");
+      showNotice(copy.notifyTestNone);
+    } else flash(copy.notifyTestSent);
+  }, [flash, showNotice]);
+
+  const notifyLater = useCallback(() => {
+    setNotifyCard(false);
+    try {
+      localStorage.setItem(NOTIFY_LATER, "1");
+    } catch {
+      /* the card may come back next time */
+    }
+  }, []);
+
+  // A reminder notification opens /?memo=<id>: open that memo's sheet once it is in the list.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("memo");
+    if (!id) return;
+    window.history.replaceState(null, "", "/");
+    setWantOpen(id); // eslint-disable-line react-hooks/set-state-in-effect -- read from the URL once, on the client
+  }, []);
+
   const onSaved = useCallback(
     (memo: MemoDTO) => {
       generation.current++;
@@ -475,6 +543,10 @@ export function HomeShell() {
     if (m.id.startsWith(PENDING_PREFIX)) flash(copy.notSentYet);
     else setOpenId(m.id);
   };
+  if (wantOpen && shown?.some((m) => m.id === wantOpen)) {
+    setOpenId(wantOpen);
+    setWantOpen(null);
+  }
   const openIndex = openId && shown ? shown.findIndex((m) => m.id === openId) : -1;
   if (openId && shown && openIndex < 0) setOpenId(null); // it left the list (done elsewhere): nothing to show
   const row = (m: MemoDTO, rank?: number) => (
@@ -501,9 +573,17 @@ export function HomeShell() {
       <header className="home-head">
         <span className="home-date">{today}</span>
         {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
-        <HeaderMenu onBusy={setLeaving} onFailed={() => showNotice(copy.logoutFailed)} onPasskey={() => void registerFaceId()} />
+        <HeaderMenu
+          onBusy={setLeaving}
+          onFailed={() => showNotice(copy.logoutFailed)}
+          onPasskey={() => void registerFaceId()}
+          push={push}
+          onNotify={() => void turnOnPush()}
+          onTestPush={() => void testPush()}
+        />
       </header>
 
+      {notifyCard && !offer && <NotifyOffer busy={enabling} onYes={() => void turnOnPush()} onLater={notifyLater} />}
       {offer && <PasskeyOffer busy={registering} onYes={() => void registerFaceId()} onLater={offerLater} />}
 
       {base && shown && shown.length === 0 && (

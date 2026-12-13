@@ -43,6 +43,20 @@
       "when": 1797154783597,
       "tag": "0005_silent_clea",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797161613937,
+      "tag": "0006_green_champions",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797168487236,
+      "tag": "0007_gorgeous_mojo",
+      "breakpoints": true
     }
   ]
 }

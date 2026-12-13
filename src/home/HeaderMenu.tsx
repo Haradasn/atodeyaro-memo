@@ -7,14 +7,25 @@ import { clearHistoryCache } from "@/history/cache";
 import { clearCachedList } from "./cache";
 import { prefetchRegisterOptions } from "@/passkeys/client";
 import { usePasskeySupport } from "@/passkeys/support";
+import type { PushState } from "@/notify/client";
 import { setLoggingOut } from "./logoutState";
 import { clearOutbox, pending, type OutboxOp } from "./outbox";
 
 const LOGOUT_TIMEOUT_MS = 8000;
 const opKey = (o: OutboxOp) => o.uid ?? JSON.stringify(o);
 
-/** The 「…」 menu in the home header: 「終わったもの」, 「Face IDを登録」, a divider, 「ログアウト」. */
-export function HeaderMenu({ onFailed, onBusy, onPasskey }: { onFailed: () => void; onBusy: (busy: boolean) => void; onPasskey: () => void }) {
+type Props = {
+  onFailed: () => void;
+  onBusy: (busy: boolean) => void;
+  onPasskey: () => void;
+  /** This device's push state (null until known). */
+  push?: PushState | null;
+  onNotify?: () => void;
+  onTestPush?: () => void;
+};
+
+/** The 「…」 menu in the home header: 「夜の総括」, 「終わったもの」, 通知, 「Face IDを登録」, a divider, 「ログアウト」. */
+export function HeaderMenu({ onFailed, onBusy, onPasskey, push = null, onNotify, onTestPush }: Props) {
   const passkeys = usePasskeySupport();
   const [open, setOpen] = useState(false);
   const [unsent, setUnsent] = useState<number | null>(null); // set while the confirmation is shown
@@ -123,9 +134,26 @@ export function HeaderMenu({ onFailed, onBusy, onPasskey }: { onFailed: () => vo
         <>
           <div className="menu-catcher" onClick={() => setOpen(false)} />
           <div className="menu-pop" role="menu">
-            <Link href="/history" ref={firstItem} role="menuitem" className="menu-item">
+            <Link href="/review" ref={firstItem} role="menuitem" className="menu-item">
+              {copy.review}
+            </Link>
+            <Link href="/history" role="menuitem" className="menu-item">
               {copy.history}
             </Link>
+            {push && push !== "unsupported" && push !== "unconfigured" && (
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setOpen(false);
+                  if (push === "on") onTestPush?.();
+                  else onNotify?.();
+                }}
+              >
+                {push === "on" ? copy.notifyTest : copy.notifyOn}
+              </button>
+            )}
             {passkeys && (
               <button
                 type="button"
