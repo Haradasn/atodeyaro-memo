@@ -40,13 +40,33 @@ function writeDraft(id: string, text: string) {
   }
 }
 
+const keyKey = (id: string) => `atodeyaro:note-key:v1:${id}`;
+type SendKey = { text: string; key: string };
+/** The idempotency key of the last send attempt, kept with the draft so a resend after reopening is not a second note. */
+function readKey(id: string): SendKey | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(keyKey(id)) ?? "null") as SendKey | null;
+    return v && typeof v.text === "string" && typeof v.key === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+function writeKey(id: string, v: SendKey | null) {
+  try {
+    if (v) localStorage.setItem(keyKey(id), JSON.stringify(v));
+    else localStorage.removeItem(keyKey(id));
+  } catch {
+    // storage unavailable: a resend after reopening may duplicate
+  }
+}
+
 type Phase =
   | { kind: "idle" }
   | { kind: "sending" }
   | { kind: "organizing" }
   | { kind: "changed" } // 「整理し直した」, for a few seconds
   | { kind: "same" } // 「メモに足した。内容はそのまま」, for a few seconds
-  | { kind: "kept"; fields: EditableField[] }
+  | { kind: "kept"; fields: EditableField[]; changed: boolean }
   | { kind: "failed" }
   | { kind: "error"; message: string };
 
@@ -78,7 +98,9 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const area = useRef<HTMLTextAreaElement>(null);
   const run = useRef(0); // which watch is current; a stale one stops at its next step
-  const key = useRef<{ text: string; key: string } | null>(null); // one idempotency key per text, so a resend is not a second note
+  const key = useRef<SendKey | null>(null); // one idempotency key per text, so a resend is not a second note
+  const latest = useRef(text); // what the input holds right now (for after an await)
+  const againBusy = useRef(false);
   const memoRef = useRef(memo);
   useEffect(() => {
     memoRef.current = memo;
@@ -123,15 +145,28 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [memo.id]);
 
+  // Reopened while a pass is still running (or after one failed): pick the thread back up.
+  useEffect(() => {
+    key.current = readKey(memo.id);
+    const m = memoRef.current;
+    if (m.reorganizeFailed) setPhase({ kind: "failed" });
+    else if (m.reorganizing) void watch(m);
+    // only when the sheet opens for this memo
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memo.id]);
+
   // The textarea grows with its text (CSS caps it at about five lines).
   useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`; // border-box: add the borders
   }, [text]);
 
   function changeText(next: string) {
+    latest.current = next;
+    key.current = null; // new words are a new note
+    writeKey(memo.id, null);
     setText(next);
     setPhase((cur) => (cur.kind === "error" ? { kind: "idle" } : cur));
     writeDraft(memo.id, next);
@@ -149,14 +184,29 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
       later(() => onFlash([]), FLASH_MS);
     }
     if (after.userEdited.length > 0) {
-      setPhase({ kind: "kept", fields: after.userEdited });
+      setPhase({ kind: "kept", fields: after.userEdited, changed: changed.length > 0 });
       return;
     }
     setPhase({ kind: changed.length > 0 ? "changed" : "same" });
     later(() => setPhase((cur) => (cur.kind === "changed" || cur.kind === "same" ? { kind: "idle" } : cur)), SAME_MS);
   }
 
-  /** Polls until the memo is no longer waiting to be organized, it failed, or about 20 s have passed. */
+  /** One GET of the memo: its state, "unauthorized", or null when it could not be read. */
+  async function fetchState(id: string): Promise<{ memo: MemoDTO; notes: NoteDTO[] } | "unauthorized" | null> {
+    try {
+      const res = await fetch(`/api/memos/${id}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+      if (res.status === 401) return "unauthorized";
+      return res.ok ? ((await res.json()) as { memo: MemoDTO; notes: NoteDTO[] }) : null;
+    } catch {
+      return null; // a missed poll: the next one tries again
+    }
+  }
+
+  /**
+   * Polls until the memo is no longer waiting to be organized, it failed, or about 20 s have passed.
+   * A plain timeout says nothing (one last look first): only reorganizeFailed is shown as a failure,
+   * and reopening the sheet picks a still-running pass back up.
+   */
   async function watch(before: MemoDTO) {
     const mine = ++run.current;
     const alive = () => mounted.current && run.current === mine;
@@ -164,35 +214,33 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
     onOrganizing(true);
     const stop = Date.now() + POLL_MAX_MS;
     let seen = "";
-    while (Date.now() < stop) {
+    let last: { memo: MemoDTO; notes: NoteDTO[] } | null = null;
+    for (let final = false; !final; ) {
+      final = Date.now() >= stop;
       await sleep(POLL_MS);
       if (!alive()) return;
-      let body: { memo: MemoDTO; notes: NoteDTO[] };
-      try {
-        const res = await fetch(`/api/memos/${before.id}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-        if (res.status === 401) {
-          onOrganizing(false);
-          onUnauthorized();
-          return;
-        }
-        if (!res.ok) continue;
-        body = await res.json();
-      } catch {
-        continue; // a missed poll: try the next one
-      }
+      const got = await fetchState(before.id);
       if (!alive()) return;
-      const sig = JSON.stringify(body.memo);
+      if (got === "unauthorized") {
+        onOrganizing(false);
+        setPhase({ kind: "idle" });
+        onUnauthorized();
+        return;
+      }
+      if (!got) continue;
+      last = got;
+      const sig = JSON.stringify(got.memo);
       if (sig !== seen) {
         seen = sig;
-        onUpdated(body.memo);
-        setNotes(body.notes);
+        onUpdated(got.memo);
+        setNotes(got.notes);
       }
-      if (body.memo.reorganizeFailed) break;
-      if (!body.memo.reorganizing) return finish(before, body.memo);
+      if (got.memo.reorganizeFailed || !got.memo.reorganizing) break;
     }
-    // all attempts used, or it never finished: never leave 「整理し直してる…」 on
-    onOrganizing(false);
-    setPhase({ kind: "failed" });
+    onOrganizing(false); // never leave 「整理し直してる…」 on
+    if (last?.memo.reorganizeFailed) setPhase({ kind: "failed" });
+    else if (last && !last.memo.reorganizing) finish(before, last.memo);
+    else setPhase({ kind: "idle" });
   }
 
   // Another part of the sheet (「AIに任せる」) asked for a pass: follow it too.
@@ -200,6 +248,14 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
     if (watchToken > 0) void watch(memoRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watchToken]);
+
+  /** A send that saved nothing: the words go back in front of whatever was typed since. */
+  function restore(body: string) {
+    const next = latest.current ? `${body}\n${latest.current}` : body;
+    latest.current = next;
+    writeDraft(memo.id, next);
+    setText(next);
+  }
 
   async function submit() {
     const body = text.trim();
@@ -214,11 +270,13 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
       return;
     }
     if (key.current?.text !== body) key.current = { text: body, key: crypto.randomUUID() };
+    writeKey(memo.id, key.current);
     const before = memoRef.current;
     run.current++; // an earlier watch is over: this note starts a new pass
     onOrganizing(false);
     setPhase({ kind: "sending" });
     setPending({ id: "pending", text: body, createdAt: new Date().toISOString(), pending: true });
+    latest.current = "";
     setText("");
     try {
       const res = await fetch(`/api/memos/${before.id}/notes`, {
@@ -230,7 +288,7 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
       if (res.status === 401) {
         if (mounted.current) {
           setPending(null);
-          setText((cur) => (cur ? `${body}\n${cur}` : body));
+          restore(body);
           setPhase({ kind: "idle" });
         }
         onUnauthorized();
@@ -239,9 +297,11 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
       if (!res.ok) throw new Error(String(res.status));
       const saved = (await res.json()) as { memo: MemoDTO; notes: NoteDTO[] };
       key.current = null;
-      writeDraft(before.id, "");
+      writeKey(before.id, null);
+      writeDraft(before.id, latest.current); // anything typed while it was going out stays as the next draft
       onUpdated(saved.memo);
       if (!mounted.current) return;
+      area.current?.blur(); // the keyboard drops, so the state line and the rows are in view
       setNotes(saved.notes);
       setPending(null);
       void watch(before);
@@ -249,27 +309,35 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
       if (!mounted.current) return;
       // nothing was saved: the words go back into the input
       setPending(null);
-      setText((cur) => {
-        const next = cur ? `${body}\n${cur}` : body;
-        writeDraft(before.id, next);
-        return next;
-      });
+      restore(body);
       setPhase({ kind: "error", message: copy.editFailed });
       later(() => setPhase((cur) => (cur.kind === "error" ? { kind: "idle" } : cur)), SAME_MS);
     }
   }
 
   async function again() {
+    if (againBusy.current) return;
+    againBusy.current = true;
+    setPhase({ kind: "organizing" });
+    onOrganizing(true);
     try {
       const res = await fetch(`/api/memos/${memo.id}/organize`, { method: "POST", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-      if (res.status === 401) return onUnauthorized();
+      if (res.status === 401) {
+        onOrganizing(false);
+        setPhase({ kind: "idle" });
+        return onUnauthorized();
+      }
       if (!res.ok) throw new Error(String(res.status));
       const body = (await res.json()) as { memo: MemoDTO };
       onUpdated(body.memo);
+      againBusy.current = false;
       void watch(memoRef.current);
     } catch {
+      onOrganizing(false);
       setPhase({ kind: "error", message: copy.editFailed });
       later(() => setPhase((cur) => (cur.kind === "error" ? { kind: "failed" } : cur)), SAME_MS);
+    } finally {
+      againBusy.current = false;
     }
   }
 
@@ -305,12 +373,11 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
           placeholder={copy.notePlaceholder}
           rows={1}
           value={text}
-          enterKeyHint="send"
           onChange={(e) => changeText(e.target.value)}
         />
         {text.trim() !== "" && (
-          <button type="button" className="notes-send" aria-label={copy.noteSend} disabled={phase.kind === "sending"} onClick={() => void submit()}>
-            ↑
+          <button type="button" className="notes-send" disabled={phase.kind === "sending"} onClick={() => void submit()}>
+            {copy.noteSend}
           </button>
         )}
       </div>
@@ -319,13 +386,15 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
         {phase.kind === "organizing" && <span className="notes-ai">{copy.reorganizing}</span>}
         {phase.kind === "changed" && <span className="notes-ai">{copy.reorganized}</span>}
         {phase.kind === "same" && <span>{copy.reorganizedSame}</span>}
-        {phase.kind === "error" && <span role="alert">{phase.message}</span>}
+        {phase.kind === "error" && <span>{phase.message}</span>}
         {phase.kind === "kept" && (
           <>
-            <span>{copy.reorganizedKept(phase.fields.map(label).join("・"))}</span>
-            <button type="button" className="prop-text-btn prop-ai" onClick={() => void release(phase.fields)}>
-              {copy.leaveToAi}
-            </button>
+            <span>{(phase.changed ? copy.reorganizedKept : copy.notedKept)(phase.fields.map(label).join("・"))}</span>
+            {phase.fields.length === 1 && ( // one field: release it here; with several, each row has its own 「AIに任せる」
+              <button type="button" className="prop-text-btn prop-ai" onClick={() => void release(phase.fields)}>
+                {copy.leaveToAi}
+              </button>
+            )}
           </>
         )}
         {phase.kind === "failed" && (

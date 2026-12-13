@@ -58,6 +58,16 @@ async function stubGet(page: Page, id: string, make: (json: { memo: Record<strin
   });
 }
 
+/** Makes the memo list say this about one memo (what the sheet is opened with). */
+async function stubList(page: Page, id: string, extra: Record<string, unknown>) {
+  await page.route(/\/api\/memos(\?.*)?$/, async (route: Route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const real = await route.fetch();
+    const json = await real.json();
+    await route.fulfill({ response: real, json: { ...json, memos: json.memos.map((m: { id: string }) => (m.id === id ? { ...m, ...extra } : m)) } });
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await login(page);
   await settled(page);
@@ -76,9 +86,12 @@ test("付け足すと仮表示→整理し直してる…→整理し直した�
   });
   await openSheet(page, "歯医者を予約する");
   await expect(stateLine(page)).toHaveAttribute("aria-live", "polite");
-  await expect(input(page)).toHaveAttribute("enterkeyhint", "send");
+  await expect(input(page)).not.toHaveAttribute("enterkeyhint"); // Enter is a newline: the default return key
   await expect(input(page)).toHaveAttribute("placeholder", "付け足す・言い直す…");
   await expect(sheet(page).getByRole("button", { name: "送る" })).toHaveCount(0); // only with text
+  await input(page).fill("x");
+  expect((await sheet(page).getByRole("button", { name: "送る" }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await input(page).fill("");
 
   await input(page).fill("来週の水曜に変える");
   await sheet(page).getByRole("button", { name: "送る" }).click();
@@ -86,6 +99,7 @@ test("付け足すと仮表示→整理し直してる…→整理し直した�
   await expect(provisional).toBeVisible();
   await expect(provisional).toHaveCSS("opacity", "0.6");
   await expect(input(page)).toHaveValue("");
+  await expect(input(page)).not.toBeFocused(); // the keyboard is down once it is saved
   await expect(provisional).toContainText("付け足し");
   await expect(provisional).toHaveCSS("opacity", "1"); // saved
 
@@ -125,12 +139,49 @@ test("手で決めた項目は残ったと知らせ、「AIに任せる」で外
   await openSheet(page, "締め切りを自分で決めた");
   await input(page).fill("やっぱり別の日");
   await sheet(page).getByRole("button", { name: "送る" }).click();
-  await expect(stateLine(page)).toHaveText(/整理し直した。締め切りは自分で決めたまま/, { timeout: 15000 });
+  await expect(stateLine(page)).toHaveText(/^メモに足した。締め切りは自分で決めたまま/, { timeout: 15000 });
   const release = stateLine(page).getByRole("button", { name: "AIに任せる" });
   const req = page.waitForRequest((r) => r.method() === "PATCH" && r.url().endsWith(id));
   await release.click();
   expect((await req).postDataJSON()).toEqual({ release: ["deadline"] });
   await expect(sheet(page).getByRole("img", { name: "自分で決めた" })).toHaveCount(0);
+});
+
+test("手で決めた項目が2つ以上なら知らせるだけで、一括の「AIに任せる」は出さない", async ({ page }) => {
+  const id = await seed(page, "二つ自分で決めた");
+  await page.request.patch(`/api/memos/${id}`, { data: { deadline: "2099-01-05T23:59:00+09:00", effortMinutes: 60 } });
+  await openSheet(page, "二つ自分で決めた");
+  await input(page).fill("足しておく");
+  await sheet(page).getByRole("button", { name: "送る" }).click();
+  await expect(stateLine(page)).toHaveText("メモに足した。締め切り・作業量は自分で決めたまま", { timeout: 15000 });
+  await expect(stateLine(page).getByRole("button")).toHaveCount(0);
+});
+
+test("手で決めた項目があっても、変わったときは「整理し直した」から始める", async ({ page }) => {
+  const id = await seed(page, "題だけ変わる");
+  await page.request.patch(`/api/memos/${id}`, { data: { deadline: "2099-01-05T23:59:00+09:00" } });
+  await stubGet(page, id, (json) => ({ ...json, memo: { ...json.memo, reorganizing: false, title: "題が変わった" } }));
+  await openSheet(page, "題だけ変わる");
+  await input(page).fill("言い直す");
+  await sheet(page).getByRole("button", { name: "送る" }).click();
+  await expect(stateLine(page)).toHaveText(/^整理し直した。締め切りは自分で決めたまま/, { timeout: 15000 });
+});
+
+test("閉じて開き直しても、整理中のメモは追いかけ直す", async ({ page }) => {
+  const id = await seed(page, "開き直すメモ");
+  await stubList(page, id, { reorganizing: true });
+  await stubGet(page, id, (json, n) => ({ ...json, memo: { ...json.memo, reorganizing: n < 2 } }));
+  await openSheet(page, "開き直すメモ");
+  await expect(stateLine(page)).toHaveText("整理し直してる…");
+  await expect(stateLine(page)).toHaveText("メモに足した。内容はそのまま", { timeout: 10000 });
+});
+
+test("開いたとき整理し直しに失敗しているメモは「もう一度」が出る", async ({ page }) => {
+  const id = await seed(page, "失敗のまま残ったメモ");
+  await stubList(page, id, { reorganizing: true, reorganizeFailed: true });
+  await openSheet(page, "失敗のまま残ったメモ");
+  await expect(stateLine(page)).toContainText("足したけど整理し直せなかった");
+  await expect(stateLine(page).getByRole("button", { name: "もう一度" })).toBeVisible();
 });
 
 test("AIが失敗したら足したままにして「もう一度」で再整理を頼める", async ({ page }) => {
@@ -149,7 +200,7 @@ test("AIが失敗したら足したままにして「もう一度」で再整理
   await expect(stateLine(page)).toHaveText("メモに足した。内容はそのまま", { timeout: 10000 });
 });
 
-test("AIが動かない（整理し直しが約20秒終わらない）ときも「整理し直してる…」のままにしない", async ({ page }) => {
+test("整理し直しが約20秒終わらなくても「整理し直してる…」のままにせず、失敗とも言わない", async ({ page }) => {
   test.setTimeout(60_000);
   const id = await seed(page, "いつまでも終わらない");
   await stubGet(page, id, (json) => ({ ...json, memo: { ...json.memo, reorganizing: true, reorganizeFailed: false } }));
@@ -157,8 +208,8 @@ test("AIが動かない（整理し直しが約20秒終わらない）ときも�
   await input(page).fill("待ちぼうけ");
   await sheet(page).getByRole("button", { name: "送る" }).click();
   await expect(stateLine(page)).toHaveText("整理し直してる…");
-  await expect(stateLine(page)).toContainText("足したけど整理し直せなかった", { timeout: 30000 });
-  await expect(stateLine(page).getByRole("button", { name: "もう一度" })).toBeVisible();
+  await expect(stateLine(page)).toHaveText("", { timeout: 30000 });
+  await expect(stateLine(page).getByRole("button")).toHaveCount(0);
 });
 
 test("送信に失敗したら文字は入力欄に残り、つながってからと知らせる", async ({ page }) => {
@@ -167,7 +218,7 @@ test("送信に失敗したら文字は入力欄に残り、つながってか�
   await openSheet(page, "送れないメモ");
   await input(page).fill("残ってほしい文");
   await sheet(page).getByRole("button", { name: "送る" }).click();
-  await expect(sheet(page).getByRole("alert")).toHaveText("つながってからもう一度やってみて");
+  await expect(stateLine(page)).toHaveText("つながってからもう一度やってみて");
   await expect(input(page)).toHaveValue("残ってほしい文");
   await expect(sheet(page).locator("[data-note]")).toHaveCount(0);
 });
@@ -182,7 +233,7 @@ test("電波がないときは送らず、下書きを残す", async ({ page }) 
   });
   await input(page).fill("あとで送る");
   await sheet(page).getByRole("button", { name: "送る" }).click();
-  await expect(sheet(page).getByRole("alert")).toHaveText("つながってからもう一度やってみて");
+  await expect(stateLine(page)).toHaveText("つながってからもう一度やってみて");
   await expect(input(page)).toHaveValue("あとで送る");
   expect(posted).toBe(false);
   await page.context().setOffline(false);

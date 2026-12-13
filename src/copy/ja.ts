@@ -153,6 +153,7 @@ export const copy = {
   reorganized: "整理し直した",
   reorganizedSame: "メモに足した。内容はそのまま",
   reorganizedKept: (field: string) => `整理し直した。${field}は自分で決めたまま`,
+  notedKept: (field: string) => `メモに足した。${field}は自分で決めたまま`,
   reorganizeFailed: "足したけど整理し直せなかった",
   reorganizeRetry: "もう一度",
   noteTooLong: "長すぎて送れない。分けて送って",
