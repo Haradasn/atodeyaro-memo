@@ -8,7 +8,7 @@
 
 ## 決めたこと（判断：Claude）
 
-- **定時実行**：`GET /api/cron/tick` を15分ごとに呼ぶ。`Authorization: Bearer <CRON_SECRET>`（32文字以上）で守る。Vercel では `vercel.json` の `crons` に書く（Vercel が同じヘッダーを付けて呼ぶ）。設計書にある `schedules` という名前はこの作業環境から Vercel のドキュメントを読めず確認できなかったため、従来の `crons` を使う。無料プランの人は GitHub Actions などから同じ URL を叩く（README に例）。`POST` でも受ける。
+- **定時実行**：`GET /api/cron/tick` を15分ごとに呼ぶ。`Authorization: Bearer <CRON_SECRET>`（32文字以上）で守る。Vercel では `vercel.json` の `schedules` に `path` で書く（Vercel が同じヘッダーを付けて呼ぶ）。Vercel 以外の環境でも同じ URL を外から呼べるように、非公開の関数ではなくトークンで守った URL にしている（設計書 §6）。Vercel 以外では GitHub Actions などから同じ URL を叩く（README に例）。`POST` でも受ける。
 - **重複防止**：送る前に `notifications` に一意キー（`morning:2026-12-14`、`night:2026-12-14`、`reminder:<memoId>:<締め切りISO>`）で行を入れる。入れられた実行だけが送る。全端末に送れなかったときは行を消し、次の実行で取り戻す。
 - **取りこぼしの取り戻し**：朝と夜は、予定時刻から3時間以内なら次の実行で送る。それより遅れたら送らない（昼に「おはよう」は出さない）。
 - **朝**：送る直前に全体を並べ直す（ピン留めの位置は動かさず、それ以外を基本ルールの順に詰める）。本文に上位3つ（番号付き）。翌朝に回したリマインドがあれば「そろそろ」として1行足す。開いているメモが0件なら送らない。

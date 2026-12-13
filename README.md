@@ -17,7 +17,7 @@ Next.js の PWA として動き、iPhone のショートカットから音声を
 | `APP_PASSWORD` | Web 画面にログインするときのパスワード。16文字以上 |
 | `SESSION_SECRET` | ログインの Cookie に署名する秘密の文字列。32文字以上のランダムな値を使います |
 | `API_TOKEN` | ショートカットから API を呼ぶための Bearer トークン。32文字以上（短いと使えません） |
-| `CRON_SECRET` | 15分ごとの定時実行（`/api/cron/tick`）を守る Bearer トークン。32文字以上。Vercel の Cron はこれを自動で付けて呼びます |
+| `CRON_SECRET` | 15分ごとの定時実行（`/api/cron/tick`）を守る Bearer トークン。32文字以上。Vercel の Schedules はこれを自動で付けて呼びます |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | 通知（Web Push）の鍵。`npx web-push generate-vapid-keys` で作ります。未設定なら通知だけが動きません。鍵を変えると、各端末で「通知をオンにする」をやり直します |
 | `VAPID_SUBJECT` | 任意。通知サービスへの連絡先（`mailto:you@example.com` か https の URL）。省略すると `APP_ORIGIN` を使います |
 | `APP_ORIGIN` | 公開URLのオリジン（例 `https://atodeyaro-memo.vercel.app`）。Face ID / Touch ID（パスキー）でのログインに使います。**本番では必須**（未設定だとパスキーの API は 500 を返します）。ドメインを変えると登録済みのパスキーは使えなくなります |
@@ -64,8 +64,8 @@ npm run dev
 
 ### 定時実行
 
-`vercel.json` の `crons` で、Vercel が15分ごとに `GET /api/cron/tick` を呼びます（15分ごとの Cron は Vercel の有料プランが必要です）。
-無料プランなどで使えないときは、外部のサービスから同じ URL を15分ごとに呼んでください。例（GitHub Actions、リポジトリの Secrets に `BASE_URL` と `CRON_SECRET` を入れる）：
+`vercel.json` の `schedules`（`notify-tick`）で、Vercel が15分ごとに `GET /api/cron/tick` を呼びます。実行の履歴はダッシュボードの **Schedules** か `vercel schedules executions list notify-tick` で見られます。Preview では既定で止まっています。
+Vercel 以外で動かすときは、外部のサービスから同じ URL を15分ごとに呼んでください。例（GitHub Actions、リポジトリの Secrets に `BASE_URL` と `CRON_SECRET` を入れる）：
 
 ```yaml
 on:
