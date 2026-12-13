@@ -1,12 +1,14 @@
-import { and, asc, eq, lt, lte, or } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, lte, or } from "drizzle-orm";
 import { after } from "next/server";
 import { getDb } from "@/db/client";
+import type { Db } from "@/db/client";
 import { memos } from "@/db/schema";
 import { currentOrganizer, organizeMemo } from "@/ai/run";
 
 export const STALE_PENDING_MS = 60_000;
 export const MAX_ATTEMPTS = 3;
 export const RETRY_LIMIT = 5;
+export const LEASE_MS = 90_000;
 
 type Scheduler = (work: () => Promise<void>) => void;
 let scheduler: Scheduler | undefined;
@@ -18,10 +20,30 @@ export function scheduleAfterResponse(work: () => Promise<void>) {
   (scheduler ?? after)(work);
 }
 
+/** Takes the memo's lease atomically; false when a live run already owns it. */
+async function claim(db: Db, id: string, now: Date): Promise<boolean> {
+  const got = await db
+    .update(memos)
+    .set({ organizeStartedAt: now })
+    .where(and(eq(memos.id, id), or(isNull(memos.organizeStartedAt), lt(memos.organizeStartedAt, new Date(now.getTime() - LEASE_MS)))))
+    .returning({ id: memos.id });
+  return got.length > 0;
+}
+
+/** Claim, organize, release. Skips silently when someone else holds the lease. */
+async function organizeClaimed(db: Db, id: string, organizer: ReturnType<typeof currentOrganizer>, now: Date): Promise<void> {
+  if (!(await claim(db, id, now))) return;
+  try {
+    await organizeMemo(db, id, organizer, now);
+  } finally {
+    await db.update(memos).set({ organizeStartedAt: null }).where(eq(memos.id, id));
+  }
+}
+
 /** Runs after a new memo is saved. Never throws (nobody is waiting for it). */
 export async function organizeAfterCreate(id: string, now = new Date()): Promise<void> {
   try {
-    await organizeMemo(await getDb(), id, currentOrganizer(), now);
+    await organizeClaimed(await getDb(), id, currentOrganizer(), now);
   } catch (e) {
     console.error("organize after create failed", id, (e as Error)?.name ?? e);
   }
@@ -37,20 +59,19 @@ export async function retryStaleOrganize(now = new Date()): Promise<void> {
     const db = await getDb();
     const organizer = currentOrganizer();
     const stalePending = and(eq(memos.organizeStatus, "pending"), lte(memos.createdAt, new Date(now.getTime() - STALE_PENDING_MS)));
+    const noLease = or(isNull(memos.organizeStartedAt), lt(memos.organizeStartedAt, new Date(now.getTime() - LEASE_MS)));
     const retryable = organizer ? or(stalePending, and(eq(memos.organizeStatus, "failed"), lt(memos.organizeAttempts, MAX_ATTEMPTS))) : stalePending;
     const rows = await db
       .select({ id: memos.id })
       .from(memos)
-      .where(and(eq(memos.status, "open"), retryable))
+      .where(and(eq(memos.status, "open"), noLease, retryable))
       .orderBy(asc(memos.createdAt), asc(memos.id))
       .limit(RETRY_LIMIT);
-    for (const { id } of rows) {
-      try {
-        await organizeMemo(db, id, organizer, now);
-      } catch (e) {
-        console.error("organize retry failed", id, (e as Error)?.name ?? e);
-      }
-    }
+    await Promise.allSettled(
+      rows.map(({ id }) =>
+        organizeClaimed(db, id, organizer, now).catch((e) => console.error("organize retry failed", id, (e as Error)?.name ?? e)),
+      ),
+    );
   } catch (e) {
     console.error("organize retry scan failed", (e as Error)?.name ?? e);
   }

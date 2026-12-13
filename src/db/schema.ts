@@ -26,6 +26,8 @@ export const memos = pgTable("memos", {
   organizeStatus: text("organize_status").$type<OrganizeStatus>().notNull().default("pending"),
   organizeAttempts: integer("organize_attempts").notNull().default(0),
   organizedAt: timestamp("organized_at", { withTimezone: true }),
+  /** Lease: set while an organize run owns this memo; a run older than the lease is presumed crashed. */
+  organizeStartedAt: timestamp("organize_started_at", { withTimezone: true }),
   ambiguousTerms: text("ambiguous_terms").array().notNull().default([]),
   clarifyQuestion: text("clarify_question"),
   userEdited: text("user_edited").$type<EditableField[]>().array().notNull().default([]),

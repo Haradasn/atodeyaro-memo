@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createTestDb, setDbForTests } from "@/db/client";
+import { eq } from "drizzle-orm";
+import { organizeAfterCreate, retryStaleOrganize, setSchedulerForTests } from "@/ai/after-save";
+import type { Organizer } from "@/ai/organize";
+import { setOrganizerForTests } from "@/ai/run";
+import { memos } from "@/db/schema";
+import { createTestDb, getDb, setDbForTests } from "@/db/client";
 import { GET, POST } from "@/app/api/memos/route";
 import { PATCH } from "@/app/api/memos/[id]/route";
 import { PATCH as PATCH_PLACE } from "@/app/api/memos/[id]/place/route";
@@ -142,15 +147,6 @@ test("PATCH: status と編集項目を一緒に送れる", async () => {
   expect(memo).toMatchObject({ status: "done", title: "題" });
 });
 
-// --- organize wiring ---
-import { setSchedulerForTests } from "@/ai/after-save";
-import { organizeAfterCreate, retryStaleOrganize } from "@/ai/after-save";
-import { setOrganizerForTests } from "@/ai/run";
-import type { Organizer } from "@/ai/organize";
-import { getDb } from "@/db/client";
-import { memos } from "@/db/schema";
-import { eq } from "drizzle-orm";
-
 const okOrganized = { title: "整理後", category: "その他", deadline: null, effortMinutes: 30, ambiguousTerms: [], clarifyQuestion: null };
 type Row = { organizeStatus: string; organizeAttempts: number; title: string };
 const row = async (id: string) => (await (await getDb()).select().from(memos).where(eq(memos.id, id)))[0] as Row;
@@ -162,6 +158,7 @@ describe("整理のつなぎ込み", () => {
     setSchedulerForTests((w) => void scheduled.push(w));
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     setSchedulerForTests(undefined);
     setOrganizerForTests(undefined);
   });
@@ -216,7 +213,6 @@ describe("整理のつなぎ込み", () => {
     }
     expect(organizer).toHaveBeenCalledTimes(3);
     expect(await row(id)).toMatchObject({ organizeStatus: "failed", organizeAttempts: 3 });
-    vi.restoreAllMocks();
   });
 
   test("失敗後に直ると再試行で done になる", async () => {
@@ -232,7 +228,6 @@ describe("整理のつなぎ込み", () => {
     await list();
     await runScheduled();
     expect((await row(id)).organizeStatus).toBe("done");
-    vi.restoreAllMocks();
   });
 
   test("pending は60秒たつまで再試行しない。古い順に最大5件", async () => {
@@ -270,5 +265,23 @@ describe("整理のつなぎ込み", () => {
     const id = await create("あいうえおかきくけこさしすせそたちつてとなにぬねの");
     await organizeAfterCreate(id);
     expect((await row(id)).title).toBe("あいうえおかきくけこさしすせそたちつてと（整理済み）");
+  });
+
+  test("同時の再試行でも整理は1回、落ちた実行（90秒超の貸し出し）は取り直せる", async () => {
+    const db = await getDb();
+    const id = await create("同時");
+    const now = new Date(Date.now() + 120_000);
+    const organizer = vi.fn<Organizer>(() => new Promise((r) => setTimeout(() => r(okOrganized), 100)));
+    setOrganizerForTests(organizer);
+    await Promise.all([retryStaleOrganize(now), retryStaleOrganize(now)]);
+    expect(organizer).toHaveBeenCalledTimes(1);
+    expect((await row(id)).organizeStatus).toBe("done");
+
+    await db.update(memos).set({ organizeStatus: "pending", organizeStartedAt: new Date(now.getTime() - 91_000) }).where(eq(memos.id, id));
+    await retryStaleOrganize(now);
+    expect(organizer).toHaveBeenCalledTimes(2);
+    await db.update(memos).set({ organizeStatus: "pending", organizeStartedAt: new Date(now.getTime() - 10_000) }).where(eq(memos.id, id));
+    await retryStaleOrganize(now);
+    expect(organizer).toHaveBeenCalledTimes(2);
   });
 });

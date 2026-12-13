@@ -15,6 +15,13 @@
       "when": 1797143368498,
       "tag": "0001_chilly_morbius",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797144325453,
+      "tag": "0002_flashy_falcon",
+      "breakpoints": true
     }
   ]
 }

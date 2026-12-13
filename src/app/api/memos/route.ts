@@ -4,6 +4,9 @@ import { isAuthorized } from "@/lib/auth";
 import { createMemo, listOpenMemos } from "@/memos/repo";
 import { createMemoSchema } from "@/memos/validate";
 
+// after() work (up to 5 parallel AI calls) shares this limit.
+export const maxDuration = 60;
+
 const unauthorized = () => Response.json({ error: "unauthorized" }, { status: 401 });
 
 export async function POST(req: Request) {
