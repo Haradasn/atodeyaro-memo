@@ -4,7 +4,7 @@ import { createTestDb, type Db } from "@/db/client";
 import { memos } from "@/db/schema";
 import { createMemo, updateMemo } from "@/memos/repo";
 import { addNote } from "@/notes/repo";
-import { organizeMemo } from "@/ai/run";
+import { MAX_PROMPT_NOTES, organizeMemo } from "@/ai/run";
 import { buildUserPrompt, SYSTEM_PROMPT } from "@/ai/prompts/ja";
 import type { Organized, Organizer, OrganizerInput } from "@/ai/organize";
 
@@ -94,4 +94,15 @@ test("再整理の失敗は done のまま（failed / pending にならず、要
   const r = await row(m.id);
   expect(r.organizeStatus).toBe("done");
   expect(r.organizedAt!.getTime()).toBeLessThan(r.organizeRequestedAt!.getTime());
+});
+
+test("整理に渡す付け足しは新しいほうから MAX_PROMPT_NOTES 件まで", async () => {
+  const m = await mk();
+  for (let i = 0; i < MAX_PROMPT_NOTES + 3; i++) await addNote(db, m.id, `付け足し${i}`, `k${i}`, new Date(Date.UTC(2026, 11, 1, 0, i)));
+  const seen: OrganizerInput[] = [];
+  await organizeMemo(db, m.id, async (i) => (seen.push(i), out()), now);
+  const texts = seen[0].notes!.map((n) => n.text);
+  expect(texts).toHaveLength(MAX_PROMPT_NOTES);
+  expect(texts[0]).toBe("付け足し3");
+  expect(texts.at(-1)).toBe(`付け足し${MAX_PROMPT_NOTES + 2}`);
 });

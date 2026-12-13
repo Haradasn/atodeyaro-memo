@@ -210,3 +210,12 @@ test("手放した項目は次の整理で AI の値に上書きされる", asyn
   await scheduled.at(-1)!();
   expect((await row(id)).title).toBe("AIの題");
 });
+
+test("別のメモで使ったキーの再送は 409 で、何も挿入しない", async () => {
+  const a = await create("一つめ");
+  const b = await create("二つめ");
+  expect((await note(a, { text: "足す", idempotencyKey: "same-key" })).status).toBe(201);
+  const r = await note(b, { text: "足す", idempotencyKey: "same-key" });
+  expect(r.status).toBe(409);
+  expect((await row(b)).organizeRequestedAt).toBeNull();
+});

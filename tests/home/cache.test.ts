@@ -89,3 +89,17 @@ test("ログアウト中は writeCachedList が何も書かない", () => {
   }
   expect(readCachedList(s)).toBeNull();
 });
+
+test("古い版のキャッシュ（新しい項目が無い）でも、足りない項目を既定値で埋めて読める", () => {
+  const old = { ...memo("a") } as Partial<MemoDTO>;
+  delete old.userEdited;
+  delete old.reorganizing;
+  delete old.reorganizeFailed;
+  delete old.noteCount;
+  const storage = fakeStorage({ "atodeyaro:list:v1": JSON.stringify([old]) });
+  const [m] = readCachedList(storage)!;
+  expect(m.userEdited).toEqual([]);
+  expect(m.reorganizing).toBe(false);
+  expect(m.reorganizeFailed).toBe(false);
+  expect(m.noteCount).toBe(0);
+});

@@ -28,7 +28,7 @@ export async function addNote(
   text: string,
   idempotencyKey: string,
   at: Date = new Date(),
-): Promise<{ memo: MemoDTO; notes: NoteDTO[]; created: boolean; armed: boolean } | null> {
+): Promise<{ memo: MemoDTO; notes: NoteDTO[]; created: boolean; armed: boolean } | "conflict" | null> {
   const [exists] = await db.select({ id: memos.id }).from(memos).where(eq(memos.id, memoId));
   if (!exists) return null;
   const inserted = await db
@@ -38,8 +38,9 @@ export async function addNote(
     .returning({ id: memoNotes.id });
   const created = inserted.length > 0;
   const [mine] = await db.select({ memoId: memoNotes.memoId, createdAt: memoNotes.createdAt }).from(memoNotes).where(eq(memoNotes.idempotencyKey, idempotencyKey));
+  if (mine && mine.memoId !== memoId) return "conflict"; // the key belongs to a note on another memo
   let armed = false;
-  if (mine && mine.memoId === memoId) {
+  if (mine) {
     const rows = await db
       .update(memos)
       .set({ organizeAttempts: 0, organizeRequestedAt: requestedAtNotBackwards(mine.createdAt) })

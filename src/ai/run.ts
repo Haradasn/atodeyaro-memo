@@ -52,7 +52,10 @@ const sameInstant = (col: typeof memos.organizeRequestedAt, d: Date | null) =>
  * makes the guard miss, and the loop re-reads and asks the organizer again with the new notes. A reorganize
  * that fails leaves a done memo `done` (it stays "reorganizing" for the list-time retry).
  */
-const REASK_BUDGET_MS = 30_000;
+/** One organize call can take ~40s (20s timeout + 1 retry): re-ask only while that still fits in the route's 60s. */
+const REASK_BUDGET_MS = 15_000;
+/** The organizer sees at most this many notes (the newest), so the prompt stays bounded. */
+export const MAX_PROMPT_NOTES = 20;
 
 export async function organizeMemo(db: Db, id: string, organizer: Organizer | null, now: Date): Promise<void> {
   const startedAt = Date.now();
@@ -87,7 +90,7 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
         createdAt: memo.createdAt,
         now,
         categories: DEFAULT_CATEGORIES,
-        notes: notes.map((n) => ({ text: n.text, createdAt: n.createdAt })),
+        notes: notes.slice(-MAX_PROMPT_NOTES).map((n) => ({ text: n.text, createdAt: n.createdAt })),
         clarification,
       });
       return clarification ? { ...out, ambiguousTerms: [], clarifyQuestion: null } : out;

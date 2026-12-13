@@ -15,7 +15,19 @@ function defaultStorage(): Storage | undefined {
 export function readCachedList(storage: Storage | undefined = defaultStorage()): MemoDTO[] | null {
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(KEY) ?? "null");
-    return Array.isArray(parsed) ? (parsed as MemoDTO[]) : null;
+    if (!Array.isArray(parsed)) return null;
+    // A list cached by an older version lacks the newer fields: fill them in so the sheet never reads undefined.
+    return (parsed as Partial<MemoDTO>[]).map(
+      (m) =>
+        ({
+          ...m,
+          userEdited: Array.isArray(m.userEdited) ? m.userEdited : [],
+          reorganizing: m.reorganizing ?? false,
+          reorganizeFailed: m.reorganizeFailed ?? false,
+          noteCount: m.noteCount ?? 0,
+          ambiguousTerms: Array.isArray(m.ambiguousTerms) ? m.ambiguousTerms : [],
+        }) as MemoDTO,
+    );
   } catch {
     return null;
   }
