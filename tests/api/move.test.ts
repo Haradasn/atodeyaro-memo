@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { setSchedulerForTests } from "@/ai/after-save";
 import { createTestDb, setDbForTests } from "@/db/client";
 import { POST as createPost } from "@/app/api/memos/route";
 import { POST } from "@/app/api/memos/[id]/move/route";
@@ -13,8 +14,10 @@ const create = async (text: string) =>
 beforeEach(async () => {
   vi.stubEnv("API_TOKEN", "tok-tok-tok-tok-tok-tok-tok-tok-tok-tok");
   setDbForTests(await createTestDb());
+  setSchedulerForTests(() => {}); // after() needs a request scope
 });
 afterEach(() => {
+  setSchedulerForTests(undefined);
   setDbForTests(null);
   vi.unstubAllEnvs();
 });

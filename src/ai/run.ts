@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { memos, type Memo } from "@/db/schema";
-import { DEFAULT_CATEGORIES, OrganizeError, type Organized, type Organizer } from "@/ai/organize";
+import { anthropicOrganizer, DEFAULT_CATEGORIES, OrganizeError, type Organized, type Organizer } from "@/ai/organize";
 import { tokyoDate } from "@/ai/prompts/ja";
 import { keyBetween } from "@/lib/sort-key";
 import { compareBase, isPinned, reasonFor, type Rankable } from "@/ranking/rank";
@@ -147,4 +147,29 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
   }
   // The memo kept changing under us: leave it for the list-time retry.
   await db.update(memos).set({ organizeStatus: "failed", organizeAttempts: sql`${memos.organizeAttempts} + 1` }).where(eq(memos.id, id));
+}
+
+let testOrganizer: Organizer | null | undefined;
+/** Tests inject an organizer (null = AI off). undefined = back to the default. */
+export function setOrganizerForTests(o: Organizer | null | undefined) {
+  testOrganizer = o;
+}
+
+/** Deterministic stand-in for e2e (ORGANIZER=fake). Never touches the network. */
+export const fakeOrganizer: Organizer = async ({ rawText }) => ({
+  title: `${[...rawText].slice(0, 20).join("")}（整理済み）`,
+  category: "その他",
+  deadline: null,
+  effortMinutes: 30,
+  ambiguousTerms: [],
+  clarifyQuestion: null,
+});
+
+export function currentOrganizer(): Organizer | null {
+  if (testOrganizer !== undefined) return testOrganizer;
+  if (process.env.ORGANIZER === "fake") {
+    if (process.env.NODE_ENV === "production") console.warn("ORGANIZER=fake is set in production");
+    return fakeOrganizer;
+  }
+  return anthropicOrganizer();
 }

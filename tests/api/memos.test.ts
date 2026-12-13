@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createTestDb, setDbForTests } from "@/db/client";
 import { GET, POST } from "@/app/api/memos/route";
 import { PATCH } from "@/app/api/memos/[id]/route";
@@ -20,8 +20,10 @@ const create = async (text: string) => ((await (await post({ text })).json()) as
 beforeEach(async () => {
   vi.stubEnv("API_TOKEN", "tok-tok-tok-tok-tok-tok-tok-tok-tok-tok");
   setDbForTests(await createTestDb());
+  setSchedulerForTests(() => {}); // after() needs a request scope
 });
 afterEach(() => {
+  setSchedulerForTests(undefined);
   setDbForTests(null);
   vi.unstubAllEnvs();
 });
@@ -138,4 +140,135 @@ test("PATCH: status と編集項目を一緒に送れる", async () => {
   expect(res.status).toBe(200);
   const { memo } = await res.json();
   expect(memo).toMatchObject({ status: "done", title: "題" });
+});
+
+// --- organize wiring ---
+import { setSchedulerForTests } from "@/ai/after-save";
+import { organizeAfterCreate, retryStaleOrganize } from "@/ai/after-save";
+import { setOrganizerForTests } from "@/ai/run";
+import type { Organizer } from "@/ai/organize";
+import { getDb } from "@/db/client";
+import { memos } from "@/db/schema";
+import { eq } from "drizzle-orm";
+
+const okOrganized = { title: "整理後", category: "その他", deadline: null, effortMinutes: 30, ambiguousTerms: [], clarifyQuestion: null };
+type Row = { organizeStatus: string; organizeAttempts: number; title: string };
+const row = async (id: string) => (await (await getDb()).select().from(memos).where(eq(memos.id, id)))[0] as Row;
+
+describe("整理のつなぎ込み", () => {
+  let scheduled: (() => Promise<void>)[];
+  beforeEach(() => {
+    scheduled = [];
+    setSchedulerForTests((w) => void scheduled.push(w));
+  });
+  afterEach(() => {
+    setSchedulerForTests(undefined);
+    setOrganizerForTests(undefined);
+  });
+  const runScheduled = async () => {
+    const w = scheduled.splice(0);
+    for (const f of w) await f();
+  };
+
+  test("201 の後に整理が1回走る。同じキーの再送では走らない", async () => {
+    const organizer = vi.fn<Organizer>(async () => okOrganized);
+    setOrganizerForTests(organizer);
+    const a = await post({ text: "x", idempotencyKey: "k" });
+    const id = (await a.json()).memo.id as string;
+    await post({ text: "x", idempotencyKey: "k" });
+    expect(scheduled).toHaveLength(1);
+    await runScheduled();
+    expect(organizer).toHaveBeenCalledTimes(1);
+    expect((await row(id)).organizeStatus).toBe("done");
+  });
+
+  test("保存の応答は整理の遅延（2秒）を待たない", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      setOrganizerForTests(() => new Promise((r) => setTimeout(() => r(okOrganized), 2000)));
+      const t = Date.now();
+      const res = await post({ text: "遅い" });
+      expect(res.status).toBe(201);
+      expect(Date.now() - t).toBeLessThan(500);
+      const id = (await res.json()).memo.id as string;
+      const p = runScheduled();
+      await vi.advanceTimersByTimeAsync(2000);
+      await p;
+      expect((await row(id)).organizeStatus).toBe("done");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("GET は整理を待たずに返し、失敗メモは3回で止まる", async () => {
+    const organizer = vi.fn<Organizer>(async () => {
+      throw new Error("boom");
+    });
+    setOrganizerForTests(organizer);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await create("失敗する");
+    await runScheduled(); // attempt 1
+    expect((await row(id)).organizeAttempts).toBe(1);
+    for (let i = 0; i < 4; i++) {
+      await list();
+      expect(scheduled).toHaveLength(1);
+      await runScheduled();
+    }
+    expect(organizer).toHaveBeenCalledTimes(3);
+    expect(await row(id)).toMatchObject({ organizeStatus: "failed", organizeAttempts: 3 });
+    vi.restoreAllMocks();
+  });
+
+  test("失敗後に直ると再試行で done になる", async () => {
+    let fail = true;
+    setOrganizerForTests(async () => {
+      if (fail) throw new Error("boom");
+      return okOrganized;
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const id = await create("あとで直る");
+    await runScheduled();
+    fail = false;
+    await list();
+    await runScheduled();
+    expect((await row(id)).organizeStatus).toBe("done");
+    vi.restoreAllMocks();
+  });
+
+  test("pending は60秒たつまで再試行しない。古い順に最大5件", async () => {
+    setOrganizerForTests(null);
+    const db = await getDb();
+    const base = new Date("2026-12-13T00:00:00Z");
+    const ids: string[] = [];
+    for (let i = 0; i < 7; i++) ids.push(await create(`m${i}`));
+    for (let i = 0; i < 7; i++) await db.update(memos).set({ createdAt: new Date(base.getTime() + i * 1000) }).where(eq(memos.id, ids[i]));
+    const organizer = vi.fn<Organizer>(async () => okOrganized);
+    setOrganizerForTests(organizer);
+    await retryStaleOrganize(new Date(base.getTime() + 30_000));
+    expect(organizer).not.toHaveBeenCalled();
+    await retryStaleOrganize(new Date(base.getTime() + 120_000));
+    expect(organizer).toHaveBeenCalledTimes(5);
+    expect((await row(ids[4])).organizeStatus).toBe("done");
+    expect((await row(ids[5])).organizeStatus).toBe("pending");
+  });
+
+  test("整理が使えないときは pending を skipped にするだけで failed は触らない", async () => {
+    const db = await getDb();
+    const a = await create("a");
+    const b = await create("b");
+    const old = new Date(Date.now() - 600_000);
+    await db.update(memos).set({ createdAt: old }).where(eq(memos.id, a));
+    await db.update(memos).set({ createdAt: old, organizeStatus: "failed", organizeAttempts: 1 }).where(eq(memos.id, b));
+    setOrganizerForTests(null);
+    await retryStaleOrganize();
+    expect((await row(a)).organizeStatus).toBe("skipped");
+    expect((await row(b)).organizeStatus).toBe("failed");
+  });
+
+  test("ORGANIZER=fake は決定的な整理を返す", async () => {
+    vi.stubEnv("ORGANIZER", "fake");
+    const id = await create("あいうえおかきくけこさしすせそたちつてとなにぬねの");
+    await organizeAfterCreate(id);
+    expect((await row(id)).title).toBe("あいうえおかきくけこさしすせそたちつてと（整理済み）");
+  });
 });
