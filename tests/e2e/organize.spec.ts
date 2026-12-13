@@ -51,28 +51,66 @@ test("分類に切り替えると見出しと件数が出て、タップで畳�
   await expect(page.getByRole("region", { name: "今日の3つ" })).toBeVisible();
 });
 
-test("整理中の間だけ3秒ごとに再取得し、オフライン中は取らない", async ({ page, context }) => {
-  // a memo that stays pending: serve the list with the memo forced to pending
-  await page.request.post("/api/memos", { data: { text: "止まったメモ", source: "web", idempotencyKey: crypto.randomUUID() } });
-  let gets = 0;
+/** Serves every list with the memos forced to `pending`, counts list GETs, and runs the page on a fake clock. */
+async function stuckPending(page: Page) {
+  const counter = { gets: 0 };
+  page.on("request", (r) => {
+    if (r.method() === "GET" && new URL(r.url()).pathname === "/api/memos") counter.gets++;
+  });
   await page.route("**/api/memos", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
-    gets++;
     const res = await route.fetch();
     const body = await res.json();
     for (const m of body.memos) m.organizeStatus = "pending";
     await route.fulfill({ response: res, json: body });
   });
+  await page.clock.install();
+  return counter;
+}
+
+async function tick(page: Page, times: number) {
+  for (let i = 0; i < times; i++) {
+    await page.clock.runFor(3000);
+    await page.waitForTimeout(120); // let the refetch settle
+  }
+}
+
+async function seedOne(page: Page, text: string) {
+  const res = await page.request.post("/api/memos", { data: { text, source: "web", idempotencyKey: crypto.randomUUID() } });
+  expect(res.ok()).toBe(true);
+}
+
+test("整理中の間は3秒ごとに再取得し、オフライン中は取らない", async ({ page, context }) => {
+  await seedOne(page, "止まったメモ");
+  const c = await stuckPending(page);
   await page.goto("/");
   await expect(page.getByText("整理中")).toBeVisible();
-  const before = gets;
-  await expect.poll(() => gets, { timeout: 9000 }).toBeGreaterThan(before);
+  const before = c.gets;
+  await tick(page, 2);
+  expect(c.gets).toBeGreaterThan(before);
   await context.setOffline(true);
-  await page.waitForTimeout(500);
-  const offlineAt = gets;
-  await page.waitForTimeout(7000);
-  expect(gets).toBe(offlineAt);
-  await context.setOffline(false);
+  await page.waitForTimeout(200);
+  const offlineAt = c.gets;
+  await tick(page, 5);
+  expect(c.gets).toBe(offlineAt);
+});
+
+test("1回の整理中では最大10回まで、新しく保存すると次の回が始まる", async ({ page }) => {
+  await seedOne(page, "止まったメモ");
+  const c = await stuckPending(page);
+  await page.goto("/");
+  await expect(page.getByText("整理中")).toBeVisible();
+  const before = c.gets;
+  await tick(page, 15);
+  expect(c.gets - before).toBe(10);
+  // a new save starts a new episode with a fresh budget
+  await page.getByPlaceholder("メモする…").fill("次のメモ");
+  await page.getByPlaceholder("メモする…").press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "メモった" })).toBeVisible();
+  await page.waitForTimeout(200);
+  const second = c.gets;
+  await tick(page, 3);
+  expect(c.gets - second).toBeGreaterThanOrEqual(3);
 });
 
 test("整理済みのメモだけなら再取得しない", async ({ page }) => {

@@ -1,5 +1,6 @@
 import { asc, eq, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
+import { reasonFor } from "@/ranking/rank";
 import { events, memos, type EditableField, type EventKind, type Memo, type MemoStatus, type OrganizeStatus } from "@/db/schema";
 
 export type MemoDTO = {
@@ -72,7 +73,12 @@ export async function createMemo(
 
 export async function listOpenMemos(db: Db): Promise<MemoDTO[]> {
   const rows = await db.select().from(memos).where(eq(memos.status, "open")).orderBy(asc(memos.sortKey), asc(memos.createdAt), asc(memos.id));
-  return rows.map(toDTO);
+  // The stored reason was true when the memo was organized ("今日メモした"); the list shows it as of now.
+  const now = new Date();
+  return rows.map((m) => {
+    const dto = toDTO(m);
+    return m.priorityReason === null ? dto : { ...dto, priorityReason: reasonFor(m, now) };
+  });
 }
 
 /**

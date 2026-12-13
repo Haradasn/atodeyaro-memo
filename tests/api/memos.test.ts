@@ -285,3 +285,13 @@ describe("整理のつなぎ込み", () => {
     expect(organizer).toHaveBeenCalledTimes(2);
   });
 });
+
+test("一覧の理由は読む時点で計算される（2日前のメモは『2日前から残ってる』）", async () => {
+  const id = await create("古いメモ");
+  await (await getDb())
+    .update(memos)
+    .set({ priorityReason: "今日メモした", createdAt: new Date(Date.now() - 2 * 86_400_000) })
+    .where(eq(memos.id, id));
+  const body = (await (await GET(req("GET"))).json()) as { memos: { id: string; priorityReason: string | null }[] };
+  expect(body.memos.find((m) => m.id === id)?.priorityReason).toBe("2日前から残ってる");
+});

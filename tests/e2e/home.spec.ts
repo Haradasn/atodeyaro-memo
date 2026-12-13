@@ -53,7 +53,7 @@ test("3件あると上位3件が『今日の3つ』に番号付きで並ぶ", as
   await page.goto("/");
   const top = page.getByRole("region", { name: "今日の3つ" });
   await expect(top).toBeVisible();
-  await expect(top.getByRole("listitem")).toHaveText([/^①.*一/, /^②.*二/, /^③.*三/]);
+  await expect(top.getByRole("listitem")).toHaveText([/^①「?一」?(整理中|（整理済み）今日メモした・作業30分)?$/, /^②「?二」?(整理中|（整理済み）今日メモした・作業30分)?$/, /^③「?三」?(整理中|（整理済み）今日メモした・作業30分)?$/]);
   await expect(page.getByText("四")).toBeVisible();
   await expect(page.getByText("残り4")).toBeVisible();
   await expect(page.getByText(/^\d{1,2}\/\d{1,2}\([日月火水木金土]\)$/)).toBeVisible();

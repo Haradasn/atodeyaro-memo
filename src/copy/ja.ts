@@ -26,6 +26,8 @@ export const copy = {
   logoutConfirm: "ログアウトする",
   logoutCancel: "やめておく",
   remaining: (n: number) => `残り${n}`,
+  quoted: (t: string) => `「${t}」`,
+  fallbackCategory: "その他",
   organizing: "整理中",
   ambiguous: "あいまいな言葉がある",
   pinned: "ピン留め中",

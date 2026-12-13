@@ -61,6 +61,7 @@ export function HomeShell() {
   const [lift, setLift] = useState(0);
   const [view, setView] = useState<View>("priority");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [episode, setEpisode] = useState(0); // bumped when a memo is saved: a new pending episode, a fresh poll budget
   const [now, setNow] = useState(0); // when the list on screen was fetched (pins are judged against it)
   const [leaving, setLeaving] = useState(false); // a logout is in progress
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -73,7 +74,7 @@ export function HomeShell() {
   const realIds = useRef(new Map<string, string>()); // idempotencyKey -> server id, for creates already sent
   const cancelledCreates = useRef(new Map<string, "done" | "dropped">()); // creates cancelled while their POST was in flight
   const sync = useRef<() => void>(() => {});
-  const polls = useRef(0); // refetches made in the current pending episode; reset when a memo is saved
+  const leavingRef = useRef(false);
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
 
@@ -162,7 +163,7 @@ export function HomeShell() {
             again = true; // the flush in progress does not know about it yet
           } else {
             generation.current++;
-            polls.current = 0;
+            setEpisode((e) => e + 1);
             setAdds((cur) => withMemo(cur, memo));
           }
         } else if (op.status !== "open") {
@@ -256,7 +257,7 @@ export function HomeShell() {
   const onSaved = useCallback(
     (memo: MemoDTO) => {
       generation.current++;
-      polls.current = 0;
+      setEpisode((e) => e + 1);
       setAdds((cur) => withMemo(cur, memo));
       flash(copy.saved);
       if (!gotServerList.current) sync.current(); // no real list yet: keep trying for one
@@ -332,14 +333,19 @@ export function HomeShell() {
   // While the server is still organizing something, ask for the list again (the same GET/merge path as everything
   // else). Paused while offline or in the background; gives up after MAX_POLLS so a stuck memo cannot poll forever.
   useEffect(() => {
+    leavingRef.current = leaving;
+  }, [leaving]);
+
+  useEffect(() => {
     if (!waiting) return;
+    let polls = 0; // the budget belongs to this pending episode (it ends when nothing is pending or a memo is saved)
     const id = setInterval(() => {
-      if (document.hidden || !navigator.onLine || polls.current >= MAX_POLLS) return;
-      polls.current++;
+      if (document.hidden || !navigator.onLine || leavingRef.current) return;
       sync.current();
+      if (++polls >= MAX_POLLS) clearInterval(id);
     }, POLL_MS);
     return () => clearInterval(id);
-  }, [waiting]);
+  }, [waiting, episode]);
 
   function chooseView(next: View) {
     setView(next);
@@ -369,7 +375,7 @@ export function HomeShell() {
   );
   const groups = categoryOrder.map((name) => ({
     name,
-    items: (shown ?? []).filter((m) => (categoryOrder.find((c) => c === m.category) ?? "その他") === name),
+    items: (shown ?? []).filter((m) => (categoryOrder.find((c) => c === m.category) ?? copy.fallbackCategory) === name),
   }));
 
   return (

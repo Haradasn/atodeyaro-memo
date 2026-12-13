@@ -90,20 +90,16 @@ export function MemoRow({ memo, rank, onDone, onDrop, onOpen, now }: Props) {
       >
         {big && <span className="row-rank">{CIRCLED[rank]}</span>}
         <button type="button" className="row-circle" aria-label={copy.done} onClick={() => onDone(memo)} />
-        <div
+        <button
+          type="button"
           className="row-main"
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") onOpen(memo);
-          }}
           onClick={() => {
             if (!swiped.current) onOpen(memo);
           }}
         >
           <span className="row-line">
             <span className={big ? "row-title" : "row-small-title"} data-memo-title>
-              {pending ? `「${memo.rawText}」` : (memo.title ?? memo.rawText)}
+              {pending ? copy.quoted(memo.rawText) : (memo.title ?? memo.rawText)}
             </span>
             {memo.ambiguousTerms.length > 0 && (
               <span className="row-mark" role="img" aria-label={copy.ambiguous}>
@@ -121,7 +117,7 @@ export function MemoRow({ memo, rank, onDone, onDrop, onOpen, now }: Props) {
             {pending && <span className="row-organizing">{copy.organizing}</span>}
           </span>
           {reason && <span className={memo.deadline ? "row-reason row-reason-deadline" : "row-reason"}>{reason}</span>}
-        </div>
+        </button>
       </div>
     </div>
   );
