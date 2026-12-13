@@ -1,7 +1,7 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { memos, type Memo } from "@/db/schema";
-import { DEFAULT_CATEGORIES, type Organized, type Organizer } from "@/ai/organize";
+import { DEFAULT_CATEGORIES, OrganizeError, type Organized, type Organizer } from "@/ai/organize";
 import { tokyoDate } from "@/ai/prompts/ja";
 import { keyBetween } from "@/lib/sort-key";
 import { compareBase, isPinned, reasonFor, type Rankable } from "@/ranking/rank";
@@ -56,30 +56,35 @@ export function placeInList(rest: Rankable[], m: Rankable, now: Date): { key: nu
   return { key, shiftIds: [] };
 }
 
-/** `CASE WHEN 'field' = ANY(user_edited) THEN column ELSE value END` — never overwrites an edited field. */
-const unlessEdited = <T>(field: string, column: unknown, value: T | null) =>
-  sql`case when ${field} = any(${memos.userEdited}) then ${column} else ${value} end`;
+const MAX_ATTEMPTS = 3;
 
 /**
  * Organizes one memo and saves the result. Never writes status or rawText, and never overwrites a
- * field named in userEdited (checked inside the UPDATE, so an edit made while the AI was thinking wins).
+ * field named in userEdited. The memo's own row (organize fields + priorityReason + sortKey) is written
+ * in ONE UPDATE guarded by "userEdited and status unchanged since I read it"; if the user edited while
+ * the AI was thinking the guard misses, and we re-read and recompute (so `done` never lacks a reason).
+ * Neon-http has no transactions, so the only multi-statement part is the neighbour re-spacing, which runs
+ * before that UPDATE and is harmless if it is repeated; it assumes a single writer (one user).
  */
 export async function organizeMemo(db: Db, id: string, organizer: Organizer | null, now: Date): Promise<void> {
-  const [memo] = await db.select().from(memos).where(eq(memos.id, id));
-  if (!memo) return;
+  const [first] = await db.select().from(memos).where(eq(memos.id, id));
+  if (!first) return;
 
   if (!organizer) {
     await db
       .update(memos)
-      .set({ organizeStatus: "skipped", priorityReason: reasonFor(toRankable(memo), now) })
+      .set({ organizeStatus: "skipped", priorityReason: reasonFor(toRankable(first), now) })
       .where(eq(memos.id, id));
     return;
   }
 
   let result: Organized;
   try {
-    result = await organizer({ rawText: memo.rawText, place: memo.place, createdAt: memo.createdAt, now, categories: DEFAULT_CATEGORIES });
-  } catch {
+    result = await organizer({ rawText: first.rawText, place: first.place, createdAt: first.createdAt, now, categories: DEFAULT_CATEGORIES });
+  } catch (e) {
+    // Log the cause only (never the memo text).
+    const status = (e as { status?: number } | null)?.status;
+    console.error("organize failed", id, e instanceof OrganizeError ? e.reason : ((e as Error)?.name ?? e), status ?? "");
     await db
       .update(memos)
       .set({ organizeStatus: "failed", organizeAttempts: sql`${memos.organizeAttempts} + 1` })
@@ -87,35 +92,43 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
     return;
   }
 
-  const deadline = acceptableDeadline(result.deadline, memo.createdAt);
-  const [saved] = await db
-    .update(memos)
-    .set({
-      title: unlessEdited("title", memos.title, result.title) as unknown as string,
-      category: unlessEdited("category", memos.category, result.category) as unknown as string,
-      deadline: unlessEdited("deadline", memos.deadline, deadline?.toISOString() ?? null) as unknown as Date,
-      effortMinutes: unlessEdited("effortMinutes", memos.effortMinutes, result.effortMinutes) as unknown as number,
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const [memo] = attempt === 0 ? [first] : await db.select().from(memos).where(eq(memos.id, id));
+    if (!memo) return;
+    const edited = new Set<string>(memo.userEdited);
+    const merged = {
+      title: edited.has("title") ? memo.title : result.title,
+      category: edited.has("category") ? memo.category : result.category,
+      deadline: edited.has("deadline") ? memo.deadline : acceptableDeadline(result.deadline, memo.createdAt),
+      effortMinutes: edited.has("effortMinutes") ? memo.effortMinutes : result.effortMinutes,
+    };
+    const me = { ...toRankable(memo), deadline: merged.deadline, effortMinutes: merged.effortMinutes };
+    const set: Partial<typeof memos.$inferInsert> = {
+      ...merged,
       ambiguousTerms: result.ambiguousTerms,
       clarifyQuestion: result.clarifyQuestion,
       organizeStatus: "done",
       organizedAt: now,
-    })
-    .where(eq(memos.id, id))
-    .returning();
-  if (!saved) return;
-
-  const me = toRankable(saved);
-  const patch: Partial<typeof memos.$inferInsert> = { priorityReason: reasonFor(me, now) };
-  if (saved.status === "open" && !isPinned(me, now)) {
-    const open = (await db.select().from(memos).where(eq(memos.status, "open")).orderBy(memos.sortKey, memos.createdAt, memos.id)).map(toRankable);
-    const { key, shiftIds } = placeInList(open.filter((x) => x.id !== id), me, now);
-    if (shiftIds.length > 0) {
-      await db
-        .update(memos)
-        .set({ sortKey: sql`${memos.sortKey} + ${SHIFT}` })
-        .where(and(eq(memos.status, "open"), inArray(memos.id, shiftIds)));
+      priorityReason: reasonFor(me, now),
+    };
+    if (memo.status === "open" && !isPinned(me, now)) {
+      const open = (await db.select().from(memos).where(eq(memos.status, "open")).orderBy(memos.sortKey, memos.createdAt, memos.id)).map(toRankable);
+      const { key, shiftIds } = placeInList(open.filter((x) => x.id !== id), me, now);
+      if (shiftIds.length > 0) {
+        await db
+          .update(memos)
+          .set({ sortKey: sql`${memos.sortKey} + ${SHIFT}` })
+          .where(and(eq(memos.status, "open"), inArray(memos.id, shiftIds)));
+      }
+      set.sortKey = key;
     }
-    patch.sortKey = key;
+    const done = await db
+      .update(memos)
+      .set(set)
+      .where(and(eq(memos.id, id), eq(memos.status, memo.status), sql`${memos.userEdited} = ${sql.param(memo.userEdited)}::text[]`))
+      .returning({ id: memos.id });
+    if (done.length > 0) return;
   }
-  await db.update(memos).set(patch).where(eq(memos.id, id));
+  // The memo kept changing under us: leave it for the list-time retry.
+  await db.update(memos).set({ organizeStatus: "failed", organizeAttempts: sql`${memos.organizeAttempts} + 1` }).where(eq(memos.id, id));
 }

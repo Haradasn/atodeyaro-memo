@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, type Db } from "@/db/client";
 import { memos } from "@/db/schema";
@@ -48,11 +48,15 @@ test("userEdited の項目は上書きしない（タイトル・締め切り）
 });
 
 test("organizer が投げたら failed・attempts+1、他の項目は不変", async () => {
-  const m = await mk();
+  const m = await mk("秘密の文面");
+  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
   await organizeMemo(db, m.id, boom, now);
+  expect(spy).toHaveBeenCalledWith("organize failed", m.id, "Error", "");
+  expect(JSON.stringify(spy.mock.calls)).not.toContain("秘密の文面");
   const r = await row(m.id);
-  expect(r).toMatchObject({ organizeStatus: "failed", organizeAttempts: 1, rawText: "資料まとめる", status: "open", title: null, priorityReason: null });
+  expect(r).toMatchObject({ organizeStatus: "failed", organizeAttempts: 1, rawText: "秘密の文面", status: "open", title: null, priorityReason: null });
   await organizeMemo(db, m.id, boom, now);
+  spy.mockRestore();
   expect((await row(m.id)).organizeAttempts).toBe(2);
 });
 
@@ -149,4 +153,12 @@ test("隣の sortKey が等しくても、近傍だけずらして新メモが�
   const keys = list.map((m) => m.sortKey);
   expect(new Set(keys).size).toBe(keys.length);
   expect(keys).toEqual([...keys].sort((p, q) => p - q));
+});
+
+test("done にした行は必ず priorityReason と sortKey が同時に入る", async () => {
+  const m = await mk();
+  await organizeMemo(db, m.id, fakeOrg({ deadline: "2026-12-14" }), now);
+  const r = await row(m.id);
+  expect(r.organizeStatus).toBe("done");
+  expect(r.priorityReason).toBe("締め切りまで1日・作業3時間");
 });

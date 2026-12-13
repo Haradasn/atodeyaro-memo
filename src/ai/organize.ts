@@ -37,10 +37,10 @@ const orNull = (s: string | null) => (s === null || s.trim() === "" ? null : s.t
 
 function organizedSchema(categories: string[]) {
   return z.object({
-    title: z.string().trim().min(1).max(40),
+    title: z.string().trim().min(1).transform((t) => [...t].slice(0, 40).join("")),
     category: z.string().refine((c) => categories.includes(c), "unknown category"),
     deadline: z.string().nullable(),
-    effortMinutes: z.number().int().min(1).max(10080).nullable(),
+    effortMinutes: z.number().nullable().transform((n) => (n !== null && Number.isInteger(n) && n >= 1 && n <= 10080 ? n : null)),
     ambiguousTerms: z.array(z.string().trim().min(1)).transform((a) => a.slice(0, 3)),
     clarifyQuestion: z.string().nullable().transform((s) => (s === null ? null : orNull(s))),
   });
