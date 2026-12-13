@@ -5,7 +5,7 @@ Next.js の PWA として動き、iPhone のショートカットから音声を
 
 ## デプロイ
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Haradasn/atodeyaro-memo&env=DATABASE_URL,APP_PASSWORD,SESSION_SECRET,API_TOKEN)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/Haradasn/atodeyaro-memo&env=DATABASE_URL,APP_PASSWORD,SESSION_SECRET,API_TOKEN,CRON_SECRET,VAPID_PUBLIC_KEY,VAPID_PRIVATE_KEY)
 
 ボタンから Vercel にプロジェクトを作るときに、下の環境変数の入力を求められます。
 
@@ -17,6 +17,9 @@ Next.js の PWA として動き、iPhone のショートカットから音声を
 | `APP_PASSWORD` | Web 画面にログインするときのパスワード。16文字以上 |
 | `SESSION_SECRET` | ログインの Cookie に署名する秘密の文字列。32文字以上のランダムな値を使います |
 | `API_TOKEN` | ショートカットから API を呼ぶための Bearer トークン。32文字以上（短いと使えません） |
+| `CRON_SECRET` | 15分ごとの定時実行（`/api/cron/tick`）を守る Bearer トークン。32文字以上。Vercel の Cron はこれを自動で付けて呼びます |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | 通知（Web Push）の鍵。`npx web-push generate-vapid-keys` で作ります。未設定なら通知だけが動きません。鍵を変えると、各端末で「通知をオンにする」をやり直します |
+| `VAPID_SUBJECT` | 任意。通知サービスへの連絡先（`mailto:you@example.com` か https の URL）。省略すると `APP_ORIGIN` を使います |
 | `APP_ORIGIN` | 公開URLのオリジン（例 `https://atodeyaro-memo.vercel.app`）。Face ID / Touch ID（パスキー）でのログインに使います。**本番では必須**（未設定だとパスキーの API は 500 を返します）。ドメインを変えると登録済みのパスキーは使えなくなります |
 
 - パスワードとトークンは自分で考えず、パスワードマネージャーや `openssl rand -base64 32` で作った値を使ってください。パスワードは1つを共有して公開のネットに出すので、短い値は総当たりで破られます。次の長さに足りないと、ログインは 500 で断られ、サーバーのログに理由が出ます。
@@ -52,6 +55,29 @@ npm run dev
 1. Safari で `{BASE_URL}` を開き、`APP_PASSWORD` でログインする。
 2. 共有ボタン → 「ホーム画面に追加」。
 3. ホーム画面のアイコンから開く。
+
+## 通知と夜の総括
+
+- 朝（既定 7:30）に今日の3つ、夜（既定 23:00）に夜の総括、締め切りのあるメモは作業量から逆算した日の昼にリマインドが届きます。合わせて1日3回まで（翌朝では間に合わないリマインドだけは超えても送ります）。
+- iPhone では、ホーム画面に追加したアプリを開き、ホームのカードかメニューの「通知をオンにする」から許可します（Safari のタブからは受け取れません）。メニューの「テスト通知」で届くか確かめられます。
+- 夜の総括はメニューの「夜の総括」からいつでも開けます。
+
+### 定時実行
+
+`vercel.json` の `crons` で、Vercel が15分ごとに `GET /api/cron/tick` を呼びます（15分ごとの Cron は Vercel の有料プランが必要です）。
+無料プランなどで使えないときは、外部のサービスから同じ URL を15分ごとに呼んでください。例（GitHub Actions、リポジトリの Secrets に `BASE_URL` と `CRON_SECRET` を入れる）：
+
+```yaml
+on:
+  schedule: [{ cron: "*/15 * * * *" }]
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.BASE_URL }}/api/cron/tick"
+```
+
+時刻はすべて日本時間です。朝と夜の通知は、予定の時刻から3時間以内の実行で届かなかった分を取り戻します。
 
 ## ショートカット
 

@@ -23,12 +23,13 @@ test.beforeEach(async ({ page }) => {
   await resetMemos(page);
 });
 
-test("「…」メニューは 終わったもの → Face IDを登録 → 区切り線 → ログアウト の順", async ({ page }) => {
+test("「…」メニューは 夜の総括 → 終わったもの → Face IDを登録 → 区切り線 → ログアウト の順", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "メニュー" }).click();
   const items = page.getByRole("menuitem");
-  await expect(items).toHaveText(["終わったもの", "Face IDを登録", "ログアウト"]);
-  await expect(items.first()).toHaveAttribute("href", "/history");
+  await expect(items).toHaveText(["夜の総括", "終わったもの", "Face IDを登録", "ログアウト"]);
+  await expect(items.first()).toHaveAttribute("href", "/review");
+  await expect(items.nth(1)).toHaveAttribute("href", "/history");
   await expect(page.getByRole("menu").getByRole("separator")).toHaveCount(1);
 });
 
