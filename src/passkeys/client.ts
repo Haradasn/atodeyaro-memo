@@ -1,8 +1,9 @@
 "use client";
 
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
+import { writePasskeyFlag } from "./flag";
 
-export type PasskeyResult = "ok" | "cancelled" | "failed" | "retry";
+export type PasskeyResult = "ok" | "cancelled" | "failed" | "retry" | "revoked";
 
 // Safari only lets a ceremony start close to the tap (user activation). So the library and the server's
 // options are fetched ahead of time, and the tap goes straight to the browser with nothing awaited first.
@@ -120,14 +121,26 @@ export async function loginWithPasskey(autofill: boolean): Promise<PasskeyResult
   if (!autofill) loginCeremony = false;
   loginOpts = null; // the server clears the challenge cookie on any verify answer
   try {
-    return (await postJson("/api/passkeys/login/verify", response)).ok ? "ok" : "failed";
+    const res = await postJson("/api/passkeys/login/verify", response);
+    if (res.ok) {
+      writePasskeyFlag(true);
+      return "ok";
+    }
+    if (res.status === 401) {
+      writePasskeyFlag(false); // the passkey was revoked: stop leading with it
+      return autofill ? "failed" : "revoked";
+    }
+    return "failed";
   } catch {
     return "failed";
   }
 }
 
-/** Ends a pending (autofill) ceremony, e.g. when its field goes away. */
-export const cancelPasskeyPrompt = () => loaded?.WebAuthnAbortService.cancelCeremony();
+/** Ends a pending ceremony (autofill or button), e.g. when its field goes away or the person chose the password. */
+export const cancelPasskeyPrompt = () => {
+  loginCeremony = false;
+  loaded?.WebAuthnAbortService.cancelCeremony();
+};
 
 export async function registerPasskey(): Promise<PasskeyResult> {
   const tapped = Date.now();
@@ -141,13 +154,18 @@ export async function registerPasskey(): Promise<PasskeyResult> {
   try {
     response = await l.startRegistration({ optionsJSON });
   } catch (e) {
-    if (e instanceof l.WebAuthnError && e.code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED") return "ok"; // already on this device
+    if (e instanceof l.WebAuthnError && e.code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED") {
+      writePasskeyFlag(true);
+      return "ok";
+    } // already on this device
     if (isNotAllowed(e) && Date.now() - tapped < QUICK_MS) return "retry";
     return isCancel(e, l) ? "cancelled" : "failed";
   }
   registerOpts = null;
   try {
-    return (await postJson("/api/passkeys/register/verify", response)).ok ? "ok" : "failed";
+    const ok = (await postJson("/api/passkeys/register/verify", response)).ok;
+    if (ok) writePasskeyFlag(true);
+    return ok ? "ok" : "failed";
   } catch {
     return "failed";
   }

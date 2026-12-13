@@ -5,8 +5,7 @@ const PASSWORD = "e2e-password-e2e-password";
 test.beforeEach(async ({ page }) => {
   await page.goto("/login");
   await page.evaluate(() => sessionStorage.clear());
-  // Chromium has WebAuthn, so the password form starts folded behind this button.
-  await page.getByRole("button", { name: "パスワードで入る" }).click();
+  // No passkey is registered on this device (no flag), so the password form is open from the start.
 });
 
 test("アプリ名とひとことが見え、隠しユーザー名とパスワード欄が正しい属性を持つ", async ({ page }) => {
