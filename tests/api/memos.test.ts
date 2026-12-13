@@ -295,3 +295,25 @@ test("一覧の理由は読む時点で計算される（2日前のメモは『2
   const body = (await (await GET(req("GET"))).json()) as { memos: { id: string; priorityReason: string | null }[] };
   expect(body.memos.find((m) => m.id === id)?.priorityReason).toBe("2日前から残ってる");
 });
+
+test("PATCH: 返す理由は読み出し時に計算し直す（締め切りを付けたら変わる）", async () => {
+  const id = await create("a");
+  await (await getDb()).update(memos).set({ priorityReason: "今日メモした" }).where(eq(memos.id, id));
+  const stale = await (await patch(id, { title: "題" })).json();
+  expect(stale.memo.priorityReason).toBe("今日メモした");
+  const soon = new Date(Date.now() + 3 * 86_400_000).toISOString();
+  const { memo } = await (await patch(id, { deadline: soon })).json();
+  expect(memo.priorityReason).toMatch(/^締め切りまで[23]日$/);
+  const done = await (await patch(id, { status: "done" })).json();
+  expect(done.memo.priorityReason).toMatch(/^締め切りまで/);
+});
+
+test("PATCH: pinned:false でピンだけ外れ、pinned:true は拒否される", async () => {
+  const id = await create("a");
+  await (await getDb()).update(memos).set({ pinnedUntil: new Date(Date.now() + 86_400_000), userEdited: [] }).where(eq(memos.id, id));
+  expect((await patch(id, { pinned: true })).status).toBe(400);
+  const { memo } = await (await patch(id, { pinned: false })).json();
+  expect(memo.pinnedUntil).toBeNull();
+  const [r] = await (await getDb()).select().from(memos).where(eq(memos.id, id));
+  expect(r.userEdited).toEqual([]);
+});

@@ -476,3 +476,203 @@ button {
   background: var(--text);
   color: var(--bg);
 }
+
+/* Memo detail sheet */
+.sheet-dialog {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  overflow: hidden;
+}
+
+.sheet-dialog::backdrop {
+  background: var(--scrim);
+}
+
+.sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 85%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px 16px 0 0;
+  background: var(--bg);
+  box-shadow: 0 -4px 24px var(--shadow);
+  animation: sheet-up 0.25s ease-out;
+  transition: transform 0.15s;
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    animation: none;
+    transition: none;
+  }
+}
+
+.sheet-grab {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 12px 0;
+  touch-action: none;
+  cursor: grab;
+}
+
+.sheet-grip {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+}
+
+.sheet-body {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  padding: 4px 16px 16px;
+}
+
+.sheet-title {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.sheet-title:focus {
+  border-color: var(--action);
+  outline: none;
+}
+
+.sheet-quote {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 3px solid color-mix(in srgb, var(--text) 30%, transparent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sheet-clues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.sheet-h {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+.sheet-reason {
+  margin: 0 0 8px;
+}
+
+.sheet-moves,
+.sheet-chiprow,
+.sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sheet-chips {
+  display: grid;
+  gap: 12px;
+}
+
+.sheet-clarify {
+  margin: 0;
+  color: var(--ai);
+  font-weight: 600;
+}
+
+.sheet-note {
+  margin: 0;
+  color: var(--deadline);
+  font-weight: 600;
+}
+
+.sheet-btn,
+.sheet-chip,
+.sheet-date {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  border: 1px solid color-mix(in srgb, var(--text) 35%, transparent);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sheet-btn:disabled,
+.sheet-chip:disabled,
+.sheet-date:has(input:disabled) {
+  opacity: 0.4;
+}
+
+.sheet-btn:focus-visible,
+.sheet-chip:focus-visible,
+.sheet-date:focus-within {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.sheet-chip[aria-pressed="true"] {
+  border-color: var(--action);
+  background: color-mix(in srgb, var(--action) 18%, transparent);
+}
+
+.sheet-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+}
+
+.sheet-date input {
+  min-height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+}
+
+.sheet-actions {
+  flex: none;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+}
+
+.sheet-btn-primary {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--bg);
+}

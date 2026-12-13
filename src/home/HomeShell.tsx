@@ -7,6 +7,7 @@ import { readCachedList, readView, writeCachedList, writeView, type View } from 
 import { Composer } from "./Composer";
 import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
+import { MemoSheet } from "./MemoSheet";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
 import { UndoToast } from "./UndoToast";
 
@@ -54,6 +55,10 @@ export function HomeShell() {
   // Memos this session created or restored that a server list might not show yet (a GET started before them
   // must not make them vanish). Cleared by the first list fetched after the last such change.
   const [adds, setAdds] = useState<MemoDTO[]>([]);
+  // Memos the user just edited or moved (the server's answer). They win over `base` until a list fetched after
+  // the edit arrives, so a GET that started earlier cannot show the old values again.
+  const [edits, setEdits] = useState<MemoDTO[]>([]);
+  const [openId, setOpenId] = useState<string | null>(null); // the memo whose detail sheet is open
   const [ops, setOps] = useState<OutboxOp[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
@@ -169,6 +174,7 @@ export function HomeShell() {
         } else if (op.status !== "open") {
           setBase((cur) => cur && cur.filter((m) => m.id !== op.id));
           setAdds((cur) => cur.filter((m) => m.id !== op.id));
+          setEdits((cur) => cur.filter((m) => m.id !== op.id));
         }
         setOps(pending());
         return true;
@@ -206,7 +212,10 @@ export function HomeShell() {
             clearTimeout(retry);
             setBase(memos);
             setNow(Date.now());
-            if (startedAt === generation.current) setAdds([]);
+            if (startedAt === generation.current) {
+              setAdds([]);
+              setEdits([]);
+            }
             writeCachedList(memos);
           } catch {
             // Offline with a device copy is normal; only complain when there is nothing to show.
@@ -278,6 +287,11 @@ export function HomeShell() {
     [flash],
   );
 
+  const onUpdated = useCallback((memo: MemoDTO) => {
+    generation.current++;
+    setEdits((cur) => [...cur.filter((m) => m.id !== memo.id), memo]);
+  }, []);
+
   function leave(memo: MemoDTO, status: "done" | "dropped") {
     if (memo.id.startsWith(PENDING_PREFIX)) {
       const create = createOpOf(memo);
@@ -324,7 +338,9 @@ export function HomeShell() {
   }
 
   // Before any server/device list arrives, show only what was written on this device (never an "empty" claim).
-  const known = base ? [...base, ...adds.filter((a) => !base.some((b) => b.id === a.id))].sort(bySortKey) : adds;
+  const known = base
+    ? [...base.map((b) => edits.find((e) => e.id === b.id) ?? b), ...adds.filter((a) => !base.some((b) => b.id === a.id))].sort(bySortKey)
+    : adds;
   const shown = base || known.length > 0 || ops.some((o) => o.kind === "create") ? applyPending(known, ops) : null;
   const top = view === "priority" ? (shown?.slice(0, 3) ?? []) : [];
   const rest = view === "priority" ? (shown?.slice(3) ?? []) : [];
@@ -360,7 +376,12 @@ export function HomeShell() {
     });
   }
 
-  const openMemo = () => {}; // the detail sheet comes later
+  // A memo that was only written on this device (not on the server yet) has nothing to edit: its row does not open.
+  const openMemo = (m: MemoDTO) => {
+    if (!m.id.startsWith(PENDING_PREFIX)) setOpenId(m.id);
+  };
+  const openIndex = openId && shown ? shown.findIndex((m) => m.id === openId) : -1;
+  if (openId && shown && openIndex < 0) setOpenId(null); // it left the list (done elsewhere): nothing to show
   const row = (m: MemoDTO, rank?: number) => (
     <li key={m.id}>
       <MemoRow
@@ -443,6 +464,20 @@ export function HomeShell() {
           </div>
         )}
       </div>
+
+      {shown && openIndex >= 0 && (
+        <MemoSheet
+          key={shown[openIndex].id}
+          memo={shown[openIndex]}
+          canUp={openIndex > 0}
+          canDown={openIndex < shown.length - 1}
+          now={now}
+          onClose={() => setOpenId(null)}
+          onLeave={leave}
+          onUpdated={onUpdated}
+          onUnauthorized={toLogin}
+        />
+      )}
 
       <Composer onSaved={onSaved} onQueued={onQueued} onUnauthorized={toLogin} disabled={leaving} />
     </main>

@@ -13,6 +13,7 @@ export const patchMemoSchema = z
     category: z.string().trim().min(1).max(20).nullable(),
     deadline: z.iso.datetime({ offset: true }).nullable(),
     effortMinutes: z.number().int().min(1).max(10080).nullable(),
+    pinned: z.literal(false),
   })
   .partial()
   .refine((v) => Object.values(v).some((x) => x !== undefined));

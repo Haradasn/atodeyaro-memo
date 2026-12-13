@@ -35,7 +35,31 @@ export const copy = {
   viewPriority: "優先",
   viewCategory: "分類",
   groupCount: (n: number) => `${n}件`,
+  sheetLabel: "メモの詳細",
+  sheetTitle: "タイトル",
+  sheetOriginal: "元の発言",
+  sheetMemoAt: "メモした日時",
+  sheetPlace: "場所",
+  sheetReason: "この順位の理由",
+  moveUp: "上げる",
+  moveDown: "下げる",
+  deadline: "締め切り",
+  clearDeadline: "消す",
+  effort: "作業量",
+  category: "分類",
+  unpin: "ピンを外す",
+  editFailed: "つながってからもう一度やってみて",
 };
+
+/** Effort choices of the detail sheet: label and minutes. */
+export const effortChoices = [
+  ["15分", 15],
+  ["30分", 30],
+  ["1時間", 60],
+  ["3時間", 180],
+  ["半日", 240],
+  ["1日", 480],
+] as const;
 
 /** Display order of the 分類 view; anything else (or none) is その他. */
 export const categoryOrder = ["仕事", "家", "趣味", "その他"] as const;
