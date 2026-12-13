@@ -117,6 +117,14 @@ export function applyPending(list: MemoDTO[], ops: OutboxOp[]): MemoDTO[] {
       place: null,
       createdAt: new Date().toISOString(),
       doneAt: null,
+      category: null,
+      deadline: null,
+      effortMinutes: null,
+      pinnedUntil: null,
+      priorityReason: null,
+      organizeStatus: "pending",
+      ambiguousTerms: [],
+      clarifyQuestion: null,
     });
   }
   return out;

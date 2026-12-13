@@ -113,3 +113,29 @@ test("place を付けられる", async () => {
   expect((await res.json()).memo.place).toBe("ホームセンター");
   expect((await PATCH_PLACE(req("PATCH", { place: "" }), ctx(id))).status).toBe(400);
 });
+
+test("PATCH: 編集項目を受け付け、検証する", async () => {
+  const id = await create("a");
+  const res = await patch(id, { title: "題", category: "家", deadline: "2026-12-20T00:00:00+09:00", effortMinutes: 90 });
+  expect(res.status).toBe(200);
+  const { memo } = await res.json();
+  expect(memo).toMatchObject({ title: "題", category: "家", effortMinutes: 90, deadline: "2026-12-19T15:00:00.000Z" });
+  expect((await patch(id, { deadline: null, effortMinutes: null })).status).toBe(200);
+  expect((await patch(id, { title: "あ".repeat(200) })).status).toBe(200);
+  expect((await patch(id, { title: "あ".repeat(201) })).status).toBe(400);
+  expect((await patch(id, { title: "" })).status).toBe(400);
+  expect((await patch(id, { category: "あ".repeat(21) })).status).toBe(400);
+  expect((await patch(id, { deadline: "いつか" })).status).toBe(400);
+  expect((await patch(id, { effortMinutes: 0 })).status).toBe(400);
+  expect((await patch(id, { effortMinutes: 10081 })).status).toBe(400);
+  expect((await patch(id, { effortMinutes: 1.5 })).status).toBe(400);
+  expect((await patch(id, {})).status).toBe(400);
+});
+
+test("PATCH: status と編集項目を一緒に送れる", async () => {
+  const id = await create("a");
+  const res = await patch(id, { status: "done", title: "題" });
+  expect(res.status).toBe(200);
+  const { memo } = await res.json();
+  expect(memo).toMatchObject({ status: "done", title: "題" });
+});

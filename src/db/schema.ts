@@ -1,6 +1,9 @@
-import { doublePrecision, integer, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { doublePrecision, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export type MemoStatus = "open" | "done" | "dropped";
+export type OrganizeStatus = "pending" | "done" | "failed" | "skipped";
+export type EditableField = "title" | "category" | "deadline" | "effortMinutes";
+export type EventKind = "completed" | "dropped" | "reopened" | "rank_adjusted" | "edited";
 export type MemoSource = "shortcut" | "web" | "line";
 
 export const memos = pgTable("memos", {
@@ -20,7 +23,24 @@ export const memos = pgTable("memos", {
   idempotencyKey: text("idempotency_key").unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   doneAt: timestamp("done_at", { withTimezone: true }),
+  organizeStatus: text("organize_status").$type<OrganizeStatus>().notNull().default("pending"),
+  organizeAttempts: integer("organize_attempts").notNull().default(0),
+  organizedAt: timestamp("organized_at", { withTimezone: true }),
+  ambiguousTerms: text("ambiguous_terms").array().notNull().default([]),
+  clarifyQuestion: text("clarify_question"),
+  userEdited: text("user_edited").$type<EditableField[]>().array().notNull().default([]),
+});
+
+export const events = pgTable("events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind").$type<EventKind>().notNull(),
+  memoId: uuid("memo_id")
+    .notNull()
+    .references(() => memos.id),
+  payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export type Memo = typeof memos.$inferSelect;
 export type NewMemo = typeof memos.$inferInsert;
+export type MemoEvent = typeof events.$inferSelect;

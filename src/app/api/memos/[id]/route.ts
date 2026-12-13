@@ -1,14 +1,18 @@
 import { getDb } from "@/db/client";
 import { isAuthorized } from "@/lib/auth";
-import { setStatus } from "@/memos/repo";
-import { isUuid, statusSchema } from "@/memos/validate";
+import { setStatus, updateMemo } from "@/memos/repo";
+import { isUuid, patchMemoSchema } from "@/memos/validate";
 
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isAuthorized(req)) return Response.json({ error: "unauthorized" }, { status: 401 });
   const { id } = await params;
   if (!isUuid(id)) return Response.json({ error: "not_found" }, { status: 404 });
-  const parsed = statusSchema.safeParse(await req.json().catch(() => null));
+  const parsed = patchMemoSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "invalid" }, { status: 400 });
-  const memo = await setStatus(await getDb(), id, parsed.data.status);
+  const { status, ...edits } = parsed.data;
+  const db = await getDb();
+  const hasEdits = Object.values(edits).some((v) => v !== undefined);
+  let memo = hasEdits ? await updateMemo(db, id, edits) : null;
+  if (status && (memo || !hasEdits)) memo = await setStatus(db, id, status);
   return memo ? Response.json({ memo }) : Response.json({ error: "not_found" }, { status: 404 });
 }

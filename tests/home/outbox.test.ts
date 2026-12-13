@@ -11,6 +11,14 @@ const memo = (id: string, sortKey: number): MemoDTO => ({
   place: null,
   createdAt: "2026-12-13T00:00:00.000Z",
   doneAt: null,
+  category: null,
+  deadline: null,
+  effortMinutes: null,
+  pinnedUntil: null,
+  priorityReason: null,
+  organizeStatus: "pending",
+  ambiguousTerms: [],
+  clarifyQuestion: null,
 });
 
 function fakeStorage(): Storage {
