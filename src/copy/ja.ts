@@ -8,5 +8,9 @@ export const copy = {
   done: "完了",
   drop: "やめる",
   composerPlaceholder: "メモする…",
+  loginPassword: "パスワード",
+  loginSubmit: "入る",
+  loginWrong: "パスワードがちがう",
+  loginFailed: "うまくいかなかった。もう一度やってみて",
   remaining: (n: number) => `残り${n}`,
 };
