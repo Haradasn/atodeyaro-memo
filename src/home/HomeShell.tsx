@@ -308,7 +308,7 @@ export function HomeShell() {
     setRegistering(true);
     const r = await registerPasskey();
     setRegistering(false);
-    setOffer(false);
+    if (r !== "retry") setOffer(false); // keep the card so 「もう一度押して」 has something to press
     if (r === "ok") flash(copy.passkeyRegistered);
     else if (r === "retry") showNotice(copy.passkeyRetry);
     else if (r === "failed") showNotice(copy.passkeyRegisterFailed);

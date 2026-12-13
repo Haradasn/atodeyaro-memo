@@ -48,16 +48,39 @@ async function fetchOptions<T>(url: string): Promise<Cached<T>> {
   }
 }
 
-/** Fetches (or refreshes when stale) the sign-in options. Returns true if they were replaced. */
-export async function prefetchLoginOptions(): Promise<boolean> {
-  if (fresh(loginOpts)) return false;
-  loginOpts = await fetchOptions("/api/passkeys/login/options");
-  return loginOpts !== null;
+// One request in flight per kind: each response sets the challenge cookie, so two racing responses would leave
+// the cookie from one and the options from the other.
+let loginPending: Promise<boolean> | null = null;
+let registerPending: Promise<void> | null = null;
+let loginCeremony = false;
+/** A button-started sign-in is in progress: its options must not be swapped underneath it. */
+export const loginCeremonyActive = (): boolean => loginCeremony;
+
+/** Fetches (or refreshes when stale) the sign-in options. Resolves true if usable options are now held and were replaced. */
+export function prefetchLoginOptions(): Promise<boolean> {
+  if (fresh(loginOpts)) return Promise.resolve(false);
+  loginPending ??= fetchOptions<PublicKeyCredentialRequestOptionsJSON>("/api/passkeys/login/options")
+    .then((o) => {
+      loginOpts = o;
+      return o !== null;
+    })
+    .finally(() => {
+      loginPending = null;
+    });
+  return loginPending;
 }
 export const loginOptionsStale = (): boolean => !fresh(loginOpts);
 
-export async function prefetchRegisterOptions(): Promise<void> {
-  if (!fresh(registerOpts)) registerOpts = await fetchOptions("/api/passkeys/register/options");
+export function prefetchRegisterOptions(): Promise<void> {
+  if (fresh(registerOpts)) return Promise.resolve();
+  registerPending ??= fetchOptions<PublicKeyCredentialCreationOptionsJSON>("/api/passkeys/register/options")
+    .then((o) => {
+      registerOpts = o;
+    })
+    .finally(() => {
+      registerPending = null;
+    });
+  return registerPending;
 }
 
 function isNotAllowed(e: unknown): boolean {
@@ -86,12 +109,15 @@ export async function loginWithPasskey(autofill: boolean): Promise<PasskeyResult
   const l = loaded ?? (await lib());
   const optionsJSON = loginOpts!.json;
   let response;
+  if (!autofill) loginCeremony = true;
   try {
     response = await l.startAuthentication({ optionsJSON, useBrowserAutofill: autofill });
   } catch (e) {
+    if (!autofill) loginCeremony = false;
     if (!autofill && isNotAllowed(e) && Date.now() - tapped < QUICK_MS) return "retry";
     return isCancel(e, l) ? "cancelled" : quiet;
   }
+  if (!autofill) loginCeremony = false;
   loginOpts = null; // the server clears the challenge cookie on any verify answer
   try {
     return (await postJson("/api/passkeys/login/verify", response)).ok ? "ok" : "failed";

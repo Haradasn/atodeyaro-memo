@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import { retryAfterSeconds } from "@/lib/retry-after";
-import { cancelPasskeyPrompt, loginOptionsStale, loginWithPasskey, preloadPasskeyLib, prefetchLoginOptions } from "@/passkeys/client";
+import { cancelPasskeyPrompt, loginCeremonyActive, loginOptionsStale, loginWithPasskey, preloadPasskeyLib, prefetchLoginOptions } from "@/passkeys/client";
 import { OFFER_FLAG, usePasskeySupport } from "@/passkeys/support";
 
 const UNLOCK_KEY = "atodeyaro:login-unlock";
@@ -103,7 +103,7 @@ export default function LoginPage() {
     if (!supported) return;
     preloadPasskeyLib();
     const renew = async () => {
-      if (loginOptionsStale() && (await prefetchLoginOptions())) setEpoch((n) => n + 1);
+      if (!loginCeremonyActive() && loginOptionsStale() && (await prefetchLoginOptions())) setEpoch((n) => n + 1);
     };
     void renew();
     const onVisible = () => {
@@ -147,7 +147,8 @@ export default function LoginPage() {
     else {
       if (r === "failed") setMessage(copy.passkeyFailed);
       else if (r === "retry") setMessage(copy.passkeyRetry);
-      if (await prefetchLoginOptions()) setEpoch((n) => n + 1); // a used challenge is gone: get the next one ready
+      await prefetchLoginOptions(); // a used challenge is gone: get the next one ready
+      setEpoch((n) => n + 1); // and the autofill ceremony the tap interrupted starts again
     }
   }
 

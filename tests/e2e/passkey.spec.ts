@@ -158,3 +158,32 @@ test("サーバーが断ると「うまくいかなかった。パスワード�
   await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click();
   await expect(page.locator(".login-msg")).toHaveText("うまくいかなかった。パスワードで入って");
 });
+
+test("options の取得中にボタンを押しても、1つの画面での取得は1回だけで Face ID で入れる", async ({ page }) => {
+  await passwordLogin(page);
+  await page.getByRole("button", { name: "する" }).click();
+  await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
+  await logoutFromMenu(page);
+
+  // Count options requests per document (the dev server may load the page twice; each load may ask once).
+  await page.addInitScript(() => {
+    const doc = String((Number(sessionStorage.getItem("docs")) || 0) + 1);
+    sessionStorage.setItem("docs", doc);
+    const orig = window.fetch;
+    window.fetch = (input, init) => {
+      if (String(input).includes("/api/passkeys/login/options")) sessionStorage.setItem(`opt${doc}`, String((Number(sessionStorage.getItem(`opt${doc}`)) || 0) + 1));
+      return orig(input, init);
+    };
+  });
+  await page.route("**/api/passkeys/login/options", async (route) => {
+    await new Promise((r) => setTimeout(r, 1200));
+    await route.continue();
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "パスワードで入る" }).click(); // starts the autofill ceremony on the same options
+  await page.getByRole("button", { name: "Face ID / Touch ID で入る" }).click(); // while they are still loading
+  await expect(page).toHaveURL(/\/$/);
+  const counts = await page.evaluate(() => Object.keys(sessionStorage).filter((k) => k.startsWith("opt")).map((k) => Number(sessionStorage.getItem(k))));
+  expect(counts.length).toBeGreaterThan(0);
+  for (const n of counts) expect(n).toBe(1);
+});
