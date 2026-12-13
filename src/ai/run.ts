@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { memos, type Memo } from "@/db/schema";
+import { clarifications, memos, type Memo } from "@/db/schema";
 import { anthropicOrganizer, DEFAULT_CATEGORIES, OrganizeError, type Organized, type Organizer } from "@/ai/organize";
 import { tokyoDate } from "@/ai/prompts/ja";
 import { isPinned, placeInList, reasonFor, SHIFT, type Rankable } from "@/ranking/rank";
@@ -49,9 +49,17 @@ export async function organizeMemo(db: Db, id: string, organizer: Organizer | nu
     return;
   }
 
+  const [answered] = await db
+    .select({ question: clarifications.question, answer: clarifications.answer })
+    .from(clarifications)
+    .where(and(eq(clarifications.memoId, id), eq(clarifications.status, "answered")));
+  const clarification = answered?.answer ? { question: answered.question, answer: answered.answer } : null;
+
   let result: Organized;
   try {
-    result = await organizer({ rawText: first.rawText, place: first.place, createdAt: first.createdAt, now, categories: DEFAULT_CATEGORIES });
+    result = await organizer({ rawText: first.rawText, place: first.place, createdAt: first.createdAt, now, categories: DEFAULT_CATEGORIES, clarification });
+    // Once answered, the memo is no longer ambiguous (and is never asked about again).
+    if (clarification) result = { ...result, ambiguousTerms: [], clarifyQuestion: null };
   } catch (e) {
     // Log the cause only (never the memo text).
     const status = (e as { status?: number } | null)?.status;

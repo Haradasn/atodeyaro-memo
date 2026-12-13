@@ -12,7 +12,15 @@ export type Organized = {
   clarifyQuestion: string | null;
 };
 
-export type OrganizerInput = { rawText: string; place: string | null; createdAt: Date; now: Date; categories: string[] };
+export type OrganizerInput = {
+  rawText: string;
+  place: string | null;
+  createdAt: Date;
+  now: Date;
+  categories: string[];
+  /** The user's answer to the night review's question about this memo. */
+  clarification?: { question: string; answer: string } | null;
+};
 export type Organizer = (input: OrganizerInput) => Promise<Organized>;
 
 export { DEFAULT_CATEGORIES };
