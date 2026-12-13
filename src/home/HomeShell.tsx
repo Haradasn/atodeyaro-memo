@@ -290,6 +290,13 @@ export function HomeShell() {
   const onUpdated = useCallback((memo: MemoDTO) => {
     generation.current++;
     setEdits((cur) => [...cur.filter((m) => m.id !== memo.id), memo]);
+    // keep the device copy in step too (the same replacement, so an offline start shows the edit)
+    setBase((cur) => {
+      if (!cur) return cur;
+      const next = cur.map((m) => (m.id === memo.id ? memo : m));
+      writeCachedList(next);
+      return next;
+    });
   }, []);
 
   function leave(memo: MemoDTO, status: "done" | "dropped") {
@@ -338,9 +345,8 @@ export function HomeShell() {
   }
 
   // Before any server/device list arrives, show only what was written on this device (never an "empty" claim).
-  const known = base
-    ? [...base.map((b) => edits.find((e) => e.id === b.id) ?? b), ...adds.filter((a) => !base.some((b) => b.id === a.id))].sort(bySortKey)
-    : adds;
+  const merged = base ? [...base, ...adds.filter((a) => !base.some((b) => b.id === a.id))] : adds;
+  const known = merged.map((m) => edits.find((e) => e.id === m.id) ?? m).sort(bySortKey);
   const shown = base || known.length > 0 || ops.some((o) => o.kind === "create") ? applyPending(known, ops) : null;
   const top = view === "priority" ? (shown?.slice(0, 3) ?? []) : [];
   const rest = view === "priority" ? (shown?.slice(3) ?? []) : [];
@@ -378,7 +384,8 @@ export function HomeShell() {
 
   // A memo that was only written on this device (not on the server yet) has nothing to edit: its row does not open.
   const openMemo = (m: MemoDTO) => {
-    if (!m.id.startsWith(PENDING_PREFIX)) setOpenId(m.id);
+    if (m.id.startsWith(PENDING_PREFIX)) flash(copy.notSentYet);
+    else setOpenId(m.id);
   };
   const openIndex = openId && shown ? shown.findIndex((m) => m.id === openId) : -1;
   if (openId && shown && openIndex < 0) setOpenId(null); // it left the list (done elsewhere): nothing to show
@@ -476,6 +483,7 @@ export function HomeShell() {
           onLeave={leave}
           onUpdated={onUpdated}
           onUnauthorized={toLogin}
+          onFailed={() => showNotice(copy.editFailed)}
         />
       )}
 

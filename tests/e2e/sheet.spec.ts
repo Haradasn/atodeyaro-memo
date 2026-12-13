@@ -159,3 +159,15 @@ test("オフラインの編集は「つながってからもう一度」と出�
   await sheet(page).getByRole("button", { name: "3時間", exact: true }).click();
   await expect(sheet(page).getByRole("button", { name: "3時間", exact: true })).toHaveAttribute("aria-pressed", "false");
 });
+
+test("タイトルを直している途中で外側をタップして閉じ、送れなかったらページに知らせる", async ({ page }) => {
+  await seed(page, ["閉じながら編集"]);
+  await page.goto("/");
+  await rowOf(page, "閉じながら編集").locator(".row-main").click();
+  await page.route("**/api/memos/*", (route) => route.abort());
+  await sheet(page).getByRole("textbox", { name: "タイトル" }).fill("送れない題");
+  await page.mouse.click(180, 20);
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("つながってからもう一度");
+  await expect(page.locator("[data-memo-title]")).toHaveText(titleOf("閉じながら編集"));
+});

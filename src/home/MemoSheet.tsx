@@ -37,19 +37,31 @@ type Props = {
   /** The server accepted an edit or move: here is the memo as it is now. */
   onUpdated: (memo: MemoDTO) => void;
   onUnauthorized: () => void;
+  /** A request failed after the sheet was already gone (the page shows the notice). */
+  onFailed: () => void;
 };
 
-export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdated, onUnauthorized }: Props) {
+const NOTE_MS = 4000;
+
+export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdated, onUnauthorized, onFailed }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<string | null>(null); // the title while it is being edited
   const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [inflight, setInflight] = useState(0);
+  const busy = inflight > 0;
+  const mounted = useRef(true);
+  const noteTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [dy, setDy] = useState(0);
   const drag = useRef<{ y: number; dy: number } | null>(null);
 
   useEffect(() => {
+    mounted.current = true;
     const d = dialog.current;
     if (d && !d.open) d.showModal();
+    return () => {
+      mounted.current = false;
+      clearTimeout(noteTimer.current);
+    };
   }, []);
 
   const close = () => dialog.current?.close();
@@ -57,7 +69,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   /** Edits and moves are online-only: on any failure nothing changes and the sheet says so. */
   async function send(path: string, init: { method: string; body: object }): Promise<boolean> {
     setNote(null);
-    setBusy(true);
+    setInflight((n) => n + 1);
     try {
       const res = await fetch(`/api/memos/${memo.id}${path}`, {
         method: init.method,
@@ -72,10 +84,14 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
       onUpdated(((await res.json()) as { memo: MemoDTO }).memo);
       return true;
     } catch {
-      setNote(copy.editFailed);
+      if (mounted.current) {
+        setNote(copy.editFailed);
+        clearTimeout(noteTimer.current);
+        noteTimer.current = setTimeout(() => setNote(null), NOTE_MS);
+      } else onFailed(); // dismissed while the request was out: say so on the page
       return false;
     } finally {
-      setBusy(false);
+      if (mounted.current) setInflight((n) => n - 1);
     }
   }
 
@@ -141,11 +157,12 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
             aria-label={copy.sheetTitle}
             value={draft ?? title}
             maxLength={TITLE_MAX}
+            disabled={busy}
             enterKeyHint="done"
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => void commitTitle()}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return; // an IME confirmation, not a save
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return; // an IME confirmation, not a save
               if (e.key === "Enter") e.currentTarget.blur();
               else if (e.key === "Escape" && draft !== null) {
                 e.preventDefault(); // cancels the edit, not the sheet
@@ -235,13 +252,13 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
             </div>
           </div>
 
-          {note && (
-            <p className="sheet-note" role="alert">
-              {note}
-            </p>
-          )}
         </div>
 
+        {note && (
+          <p className="sheet-note" role="alert">
+            {note}
+          </p>
+        )}
         <div className="sheet-actions">
           <button
             type="button"

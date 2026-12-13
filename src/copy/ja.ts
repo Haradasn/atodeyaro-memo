@@ -48,6 +48,7 @@ export const copy = {
   effort: "作業量",
   category: "分類",
   unpin: "ピンを外す",
+  notSentYet: "まだ送れてないから、送れたら開けるよ",
   editFailed: "つながってからもう一度やってみて",
 };
 

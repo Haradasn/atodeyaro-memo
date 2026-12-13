@@ -526,8 +526,9 @@ button {
 .sheet-grab {
   flex: none;
   display: flex;
+  align-items: center;
   justify-content: center;
-  padding: 12px 0;
+  min-height: 44px;
   touch-action: none;
   cursor: grab;
 }
@@ -542,6 +543,7 @@ button {
 .sheet-body {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: grid;
   align-content: start;
   gap: 16px;
@@ -612,8 +614,10 @@ button {
 }
 
 .sheet-note {
+  flex: none;
   margin: 0;
-  color: var(--deadline);
+  padding: 8px 16px 0;
+  color: var(--text);
   font-weight: 600;
 }
 
