@@ -1,4 +1,5 @@
 import type { MemoDTO } from "@/memos/repo";
+import { isLoggingOut } from "./logoutState";
 
 const KEY = "atodeyaro:list:v1";
 
@@ -21,6 +22,7 @@ export function readCachedList(storage: Storage | undefined = defaultStorage()):
 }
 
 export function writeCachedList(list: MemoDTO[], storage: Storage | undefined = defaultStorage()): void {
+  if (isLoggingOut()) return;
   try {
     storage?.setItem(KEY, JSON.stringify(list));
   } catch {

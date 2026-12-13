@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { clearCachedList, readCachedList, writeCachedList } from "@/home/cache";
+import { setLoggingOut } from "@/home/logoutState";
 import type { MemoDTO } from "@/memos/repo";
 
 const memo = (id: string): MemoDTO => ({
@@ -68,4 +69,15 @@ describe("clearCachedList", () => {
     expect(() => clearCachedList(s)).not.toThrow();
     expect(() => clearCachedList(undefined)).not.toThrow();
   });
+});
+
+test("ログアウト中は writeCachedList が何も書かない", () => {
+  const s = fakeStorage();
+  setLoggingOut(true);
+  try {
+    writeCachedList([memo("a")], s);
+  } finally {
+    setLoggingOut(false);
+  }
+  expect(readCachedList(s)).toBeNull();
 });
