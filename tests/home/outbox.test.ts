@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { applyPending, enqueue, flush, pending, removeOp, type OutboxOp } from "@/home/outbox";
+import { applyPending, clearOutbox, enqueue, flush, pending, removeOp, type OutboxOp } from "@/home/outbox";
 import type { MemoDTO } from "@/memos/repo";
 
 const memo = (id: string, sortKey: number): MemoDTO => ({
@@ -138,5 +138,44 @@ describe("outbox when storage fails", () => {
     expect(enqueue(op, broken)).toBe(false);
     expect(removeOp(op, broken)).toBe(true);
     expect(pending(broken)).toEqual([]);
+  });
+});
+
+describe("clearOutbox", () => {
+  const withRemove = () => {
+    const data: Record<string, string> = {};
+    return {
+      getItem: (k: string) => data[k] ?? null,
+      setItem: (k: string, v: string) => void (data[k] = v),
+      removeItem: (k: string) => void delete data[k],
+    } as unknown as Storage;
+  };
+  test("保存済みの操作を全部消す", () => {
+    const s = withRemove();
+    enqueue(done("a"), s);
+    enqueue(create("x", "k"), s);
+    clearOutbox(s);
+    expect(pending(s)).toEqual([]);
+  });
+  test("保存できなかったメモリ上の操作も消す", () => {
+    const s = {
+      getItem: () => null,
+      setItem: () => {
+        throw new Error("quota");
+      },
+      removeItem: () => {},
+    } as unknown as Storage;
+    expect(enqueue(done("a"), s)).toBe(false);
+    expect(pending(s)).toHaveLength(1);
+    clearOutbox(s);
+    expect(pending(s)).toEqual([]);
+  });
+  test("storage が例外を投げても投げない", () => {
+    const boom = () => {
+      throw new Error("denied");
+    };
+    const s = { getItem: boom, setItem: boom, removeItem: boom } as unknown as Storage;
+    expect(() => clearOutbox(s)).not.toThrow();
+    expect(() => clearOutbox(undefined)).not.toThrow();
   });
 });

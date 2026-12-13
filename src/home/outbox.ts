@@ -121,3 +121,13 @@ export function applyPending(list: MemoDTO[], ops: OutboxOp[]): MemoDTO[] {
   }
   return out;
 }
+
+/** Drops every unsent op, stored and in-memory (used on logout, after the user confirmed). Never throws. */
+export function clearOutbox(storage: Storage | undefined = defaultStorage()): void {
+  unsaved.delete(storage);
+  try {
+    storage?.removeItem(KEY);
+  } catch {
+    // blocked storage: nothing more we can do
+  }
+}

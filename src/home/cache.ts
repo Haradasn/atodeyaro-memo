@@ -27,3 +27,12 @@ export function writeCachedList(list: MemoDTO[], storage: Storage | undefined = 
     // storage full or blocked: the cache is only a speed-up
   }
 }
+
+/** Forgets the device copy of the list (used on logout). Never throws. */
+export function clearCachedList(storage: Storage | undefined = defaultStorage()): void {
+  try {
+    storage?.removeItem(KEY);
+  } catch {
+    // blocked storage: nothing more we can do
+  }
+}

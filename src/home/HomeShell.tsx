@@ -5,6 +5,7 @@ import { copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
 import { readCachedList, writeCachedList } from "./cache";
 import { Composer } from "./Composer";
+import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
 import { UndoToast } from "./UndoToast";
@@ -320,6 +321,7 @@ export function HomeShell() {
       <header className="home-head">
         <span className="home-date">{today}</span>
         {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
+        <HeaderMenu onFailed={() => showNotice(copy.actionFailed)} />
       </header>
 
       {base && shown && shown.length === 0 && <p className="home-empty">{copy.empty}</p>}

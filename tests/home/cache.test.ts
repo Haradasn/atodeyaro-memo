@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { readCachedList, writeCachedList } from "@/home/cache";
+import { clearCachedList, readCachedList, writeCachedList } from "@/home/cache";
 import type { MemoDTO } from "@/memos/repo";
 
 const memo = (id: string): MemoDTO => ({
@@ -44,5 +44,28 @@ describe("cache", () => {
     } as unknown as Storage;
     expect(readCachedList(s)).toBeNull();
     expect(() => writeCachedList([memo("a")], s)).not.toThrow();
+  });
+});
+
+describe("clearCachedList", () => {
+  const withRemove = (data: Record<string, string>) =>
+    ({
+      getItem: (k: string) => data[k] ?? null,
+      setItem: (k: string, v: string) => void (data[k] = v),
+      removeItem: (k: string) => void delete data[k],
+    }) as unknown as Storage;
+  test("キャッシュを消す", () => {
+    const s = withRemove({});
+    writeCachedList([memo("a")], s);
+    clearCachedList(s);
+    expect(readCachedList(s)).toBeNull();
+  });
+  test("storage が例外を投げても投げない", () => {
+    const boom = () => {
+      throw new Error("denied");
+    };
+    const s = { getItem: boom, setItem: boom, removeItem: boom } as unknown as Storage;
+    expect(() => clearCachedList(s)).not.toThrow();
+    expect(() => clearCachedList(undefined)).not.toThrow();
   });
 });

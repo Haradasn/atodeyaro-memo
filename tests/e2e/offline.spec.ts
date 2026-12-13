@@ -253,3 +253,58 @@ test("端末に保存できないときは、保存したと言わずに文字�
   await expect(page.getByPlaceholder("メモする…")).toHaveValue("残るはず");
   await expect(page.getByRole("status").filter({ hasText: "メモった" })).toHaveCount(0);
 });
+
+test.describe("ログアウト", () => {
+  const openMenu = async (page: Page) => {
+    await page.getByRole("button", { name: "メニュー" }).click();
+    await page.getByRole("menuitem", { name: "ログアウト" }).click();
+  };
+
+  test("メニューからログアウト → /login に着き、/ を開くと /login に戻される", async ({ page }) => {
+    await addMemo(page, "ログアウト前");
+    await page.goto("/");
+    await expect(page.getByText("ログアウト前")).toBeVisible();
+    await openMenu(page);
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await page.evaluate(() => [localStorage.getItem("atodeyaro:list:v1"), localStorage.getItem("atodeyaro:outbox:v1")])).toEqual([null, null]);
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/login$/);
+  });
+
+  test("メニューは外側のタップとEscで閉じる", async ({ page }) => {
+    await page.goto("/");
+    const item = page.getByRole("menuitem", { name: "ログアウト" });
+    await page.getByRole("button", { name: "メニュー" }).click();
+    await expect(item).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(item).toHaveCount(0);
+    await page.getByRole("button", { name: "メニュー" }).click();
+    await page.mouse.click(5, 300);
+    await expect(item).toHaveCount(0);
+  });
+
+  test("未送信があると確認が出る → やめておく で残る → ログアウトする で出る", async ({ page }) => {
+    await addMemo(page, "未送信になる");
+    await page.goto("/");
+    await expect(page.getByText("未送信になる")).toBeVisible();
+    await goOffline(page);
+    await page.getByRole("button", { name: "完了" }).first().click();
+    await openMenu(page);
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("まだ送れていないメモが1件ある。ログアウトすると消える");
+    await page.getByRole("button", { name: "やめておく" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL(/\/$/);
+    expect(await page.evaluate(() => localStorage.getItem("atodeyaro:outbox:v1"))).toContain("done");
+    await openMenu(page);
+    await page.getByRole("button", { name: "ログアウトする" }).click();
+    // offline: the logout request fails, so nothing is cleared and we stay
+    await expect(page.getByRole("alert").filter({ hasText: "うまくいかなかった" })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("atodeyaro:outbox:v1"))).toContain("done");
+    await page.unroute("**/api/**");
+    await page.route("**/api/memos/*", (route) => route.abort()); // keep the op unsent while logout works
+    await page.getByRole("button", { name: "ログアウトする" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect(await page.evaluate(() => localStorage.getItem("atodeyaro:outbox:v1"))).toBeNull();
+  });
+});
