@@ -1,29 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { categoryOrder, copy, effortChoices } from "@/copy/ja";
+import { copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
+import type { EditableField } from "@/db/schema";
+import { NotesPanel } from "./NotesPanel";
+import { LeaveToAi, PropertyCard } from "./PropertyCard";
+import { formatMemoTime } from "./time";
 
 const CLOSE_DRAG_PX = 100;
 const TITLE_MAX = 200;
-
-/** 「12/13(土) 9:12」 in Asia/Tokyo. */
-function formatMemoTime(iso: string): string {
-  const parts = new Intl.DateTimeFormat("ja-JP", {
-    timeZone: "Asia/Tokyo",
-    month: "numeric",
-    day: "numeric",
-    weekday: "short",
-    hour: "numeric",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(iso));
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("month")}/${get("day")}(${get("weekday")}) ${get("hour")}:${get("minute")}`;
-}
-
-/** The Tokyo calendar date (YYYY-MM-DD) of an instant, for the date input. */
-const tokyoDate = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date(iso));
 
 type Props = {
   memo: MemoDTO;
@@ -52,6 +38,12 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   const mounted = useRef(true);
   const gone = useRef({ failed: false, unauthorized: false }); // what was already reported after the sheet closed
   const noteTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [titleFocused, setTitleFocused] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const [organizing, setOrganizing] = useState(false); // the AI is working on a note: what it may change is dimmed
+  const [flash, setFlash] = useState<EditableField[]>([]); // what just changed
+  const [watchToken, setWatchToken] = useState(0);
   const [dy, setDy] = useState(0);
   const drag = useRef<{ y: number; dy: number } | null>(null);
 
@@ -66,6 +58,16 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   }, []);
 
   const close = () => dialog.current?.close();
+
+  // Outside tap closes the "…" menu (Escape is handled by the dialog's cancel event).
+  useEffect(() => {
+    if (!menuOpen) return;
+    const away = (e: PointerEvent) => {
+      if (!menu.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [menuOpen]);
 
   /** Edits and moves are online-only: on any failure nothing changes and the sheet says so. */
   async function sendNow(path: string, init: { method: string; body: object }): Promise<boolean> {
@@ -105,7 +107,11 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
     return run;
   }
 
-  const patch = (body: object) => send("", { method: "PATCH", body });
+  const patch = async (body: object) => {
+    const ok = await send("", { method: "PATCH", body });
+    if (ok && "release" in body && mounted.current) setWatchToken((n) => n + 1); // 「AIに任せる」 starts another pass: follow it
+    return ok;
+  };
   const move = (dir: "up" | "down") => send("/move", { method: "POST", body: { dir } });
 
   const title = memo.title ?? memo.rawText;
@@ -119,7 +125,6 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   }
 
   const pinned = memo.pinnedUntil !== null && Date.parse(memo.pinnedUntil) > now;
-  const category = categoryOrder.find((c) => c === memo.category) ?? copy.fallbackCategory;
 
   function onGripDown(e: React.PointerEvent) {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -144,6 +149,12 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
       className="sheet-dialog"
       aria-label={copy.sheetLabel}
       onClose={onClose}
+      onCancel={(e) => {
+        if (menuOpen) {
+          e.preventDefault(); // Escape closes the menu first, not the sheet
+          setMenuOpen(false);
+        }
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) close(); // the area around the sheet is the backdrop
       }}
@@ -162,24 +173,42 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
           <span className="sheet-grip" aria-hidden="true" />
         </div>
 
-        <div className="sheet-body">
-          <input
-            className="sheet-title"
-            aria-label={copy.sheetTitle}
-            value={draft ?? title}
-            maxLength={TITLE_MAX}
-            enterKeyHint="done"
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => void commitTitle()}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return; // an IME confirmation, not a save
-              if (e.key === "Enter") e.currentTarget.blur();
-              else if (e.key === "Escape" && draft !== null) {
-                e.preventDefault(); // cancels the edit, not the sheet
-                setDraft(null);
-              }
-            }}
-          />
+        <div className="sheet-body" data-organizing={organizing || undefined}>
+          <div className="sheet-title-wrap">
+            <input
+              className="sheet-title"
+              aria-label={copy.sheetTitle}
+              value={draft ?? title}
+              maxLength={TITLE_MAX}
+              data-ai={!memo.userEdited.includes("title") || undefined}
+              data-flash={flash.includes("title") || undefined}
+              enterKeyHint="done"
+              onChange={(e) => setDraft(e.target.value)}
+              onFocus={() => setTitleFocused(true)}
+              onBlur={() => {
+                setTitleFocused(false);
+                void commitTitle();
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return; // an IME confirmation, not a save
+                if (e.key === "Enter") e.currentTarget.blur();
+                else if (e.key === "Escape" && draft !== null) {
+                  e.preventDefault(); // cancels the edit, not the sheet
+                  setDraft(null);
+                }
+              }}
+            />
+            {titleFocused && memo.userEdited.includes("title") && (
+              <LeaveToAi
+                field="title"
+                patch={(body) => {
+                  setDraft(null);
+                  return patch(body);
+                }}
+                keepFocus
+              />
+            )}
+          </div>
 
           <blockquote className="sheet-quote" aria-label={copy.sheetOriginal}>
             {memo.rawText}
@@ -190,75 +219,27 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
             {memo.place && <span>{`${copy.sheetPlace}: ${memo.place}`}</span>}
           </p>
 
-          <section className="sheet-section" aria-label={copy.sheetReason}>
-            <h2 className="sheet-h">{copy.sheetReason}</h2>
-            {memo.priorityReason && <p className="sheet-reason">{memo.priorityReason}</p>}
-            <div className="sheet-moves">
-              <button type="button" className="sheet-btn" disabled={!canUp} onClick={() => void move("up")}>
-                {copy.moveUp}
-              </button>
-              <button type="button" className="sheet-btn" disabled={!canDown} onClick={() => void move("down")}>
-                {copy.moveDown}
-              </button>
-            </div>
+          <NotesPanel
+            memo={memo}
+            watchToken={watchToken}
+            onUpdated={onUpdated}
+            onUnauthorized={onUnauthorized}
+            release={(fields) => patch({ release: fields })}
+            onOrganizing={setOrganizing}
+            onFlash={setFlash}
+          />
+
+          <PropertyCard memo={memo} patch={patch} flash={flash} />
+
+          <section className="sheet-rank" aria-label={copy.sheetReason}>
+            <p className="sheet-reason">{memo.priorityReason}</p>
+            <button type="button" className="sheet-icon-btn" aria-label={copy.moveUp} disabled={!canUp} onClick={() => void move("up")}>
+              ↑
+            </button>
+            <button type="button" className="sheet-icon-btn" aria-label={copy.moveDown} disabled={!canDown} onClick={() => void move("down")}>
+              ↓
+            </button>
           </section>
-
-          {memo.ambiguousTerms.length > 0 && memo.clarifyQuestion && (
-            <p className="sheet-clarify">{memo.clarifyQuestion}</p>
-          )}
-
-          <div className="sheet-chips">
-            <div className="sheet-chiprow">
-              <label className="sheet-date">
-                <span>{copy.deadline}</span>
-                <input
-                  type="date"
-                  value={memo.deadline ? tokyoDate(memo.deadline) : ""}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v) void patch({ deadline: `${v}T23:59:00+09:00` });
-                    else if (memo.deadline) void patch({ deadline: null });
-                  }}
-                />
-              </label>
-              {memo.deadline && (
-                <button type="button" className="sheet-btn" onClick={() => void patch({ deadline: null })}>
-                  {copy.clearDeadline}
-                </button>
-              )}
-            </div>
-
-            <div className="sheet-chiprow" role="group" aria-label={copy.effort}>
-              {effortChoices.map(([label, minutes]) => (
-                <button
-                  key={minutes}
-                  type="button"
-                  className="sheet-chip"
-                  aria-pressed={memo.effortMinutes === minutes}
-                  onClick={() => void patch({ effortMinutes: memo.effortMinutes === minutes ? null : minutes })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="sheet-chiprow" role="group" aria-label={copy.category}>
-              {categoryOrder.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  className="sheet-chip"
-                  aria-pressed={category === name}
-                  onClick={() => {
-                    if (category !== name) void patch({ category: name });
-                  }}
-                >
-                  {name}
-                </button>
-              ))}
-            </div>
-          </div>
-
         </div>
 
         {note && (
@@ -269,7 +250,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
         <div className="sheet-actions">
           <button
             type="button"
-            className="sheet-btn sheet-btn-primary"
+            className="sheet-btn sheet-btn-primary sheet-done"
             onClick={() => {
               onLeave(memo, "done");
               close();
@@ -277,21 +258,46 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
           >
             {copy.done}
           </button>
-          <button
-            type="button"
-            className="sheet-btn"
-            onClick={() => {
-              onLeave(memo, "dropped");
-              close();
-            }}
-          >
-            {copy.drop}
-          </button>
-          {pinned && (
-            <button type="button" className="sheet-btn" onClick={() => void patch({ pinned: false })}>
-              {copy.unpin}
+          <div className="sheet-more" ref={menu}>
+            <button
+              type="button"
+              className="sheet-btn sheet-more-btn"
+              aria-label={copy.moreActions}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              …
             </button>
-          )}
+            {menuOpen && (
+              <div className="menu-pop sheet-menu" role="menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item"
+                  onClick={() => {
+                    onLeave(memo, "dropped");
+                    close();
+                  }}
+                >
+                  {copy.drop}
+                </button>
+                {pinned && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void patch({ pinned: false });
+                    }}
+                  >
+                    {copy.unpin}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </dialog>

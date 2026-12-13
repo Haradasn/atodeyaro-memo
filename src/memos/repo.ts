@@ -1,7 +1,8 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { reasonFor } from "@/ranking/rank";
-import { events, memos, type EditableField, type EventKind, type Memo, type MemoStatus, type OrganizeStatus } from "@/db/schema";
+import { MAX_ORGANIZE_ATTEMPTS } from "@/ai/limits";
+import { events, memoNotes, memos, type EditableField, type EventKind, type Memo, type MemoStatus, type OrganizeStatus } from "@/db/schema";
 
 export type MemoDTO = {
   id: string;
@@ -20,10 +21,17 @@ export type MemoDTO = {
   organizeStatus: OrganizeStatus;
   ambiguousTerms: string[];
   clarifyQuestion: string | null;
+  userEdited: EditableField[];
+  /** A note or "organize again" is waiting to be (or being) organized. */
+  reorganizing: boolean;
+  /** reorganizing and every attempt is used up. */
+  reorganizeFailed: boolean;
+  noteCount: number;
 };
 
 /** Every memo the API returns goes through here: the stored reason was true when organized, so it is recomputed as of `now`. */
-function toDTO(m: Memo, now: Date = new Date()): MemoDTO {
+function toDTO(m: Memo, now: Date = new Date(), noteCount = 0): MemoDTO {
+  const reorganizing = m.organizeRequestedAt !== null && (m.organizedAt === null || m.organizeRequestedAt.getTime() > m.organizedAt.getTime());
   return {
     id: m.id,
     rawText: m.rawText,
@@ -41,7 +49,38 @@ function toDTO(m: Memo, now: Date = new Date()): MemoDTO {
     organizeStatus: m.organizeStatus,
     ambiguousTerms: m.ambiguousTerms,
     clarifyQuestion: m.clarifyQuestion,
+    userEdited: m.userEdited as EditableField[],
+    reorganizing,
+    reorganizeFailed: reorganizing && m.organizeAttempts >= MAX_ORGANIZE_ATTEMPTS,
+    noteCount,
   };
+}
+
+async function countNotes(db: Db, memoId: string): Promise<number> {
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(memoNotes).where(eq(memoNotes.memoId, memoId));
+  return r.n;
+}
+
+/** toDTO with the memo's note count looked up. */
+async function dto(db: Db, m: Memo, now: Date = new Date()): Promise<MemoDTO> {
+  return toDTO(m, now, await countNotes(db, m.id));
+}
+
+export async function getMemo(db: Db, id: string): Promise<MemoDTO | null> {
+  const [row] = await db.select().from(memos).where(eq(memos.id, id));
+  return row ? dto(db, row) : null;
+}
+
+/** organize_requested_at never moves backwards (a late or replayed request cannot un-request newer work). */
+export const requestedAtNotBackwards = (at: Date) =>
+  sql<Date>`greatest(coalesce(${memos.organizeRequestedAt}, 'epoch'::timestamptz), ${at.toISOString()}::timestamptz)`;
+
+/**
+ * Marks the memo as needing another organize pass, in ONE UPDATE: attempts back to 0 and
+ * organize_requested_at = `now`. organize_status is never touched (a done memo stays done).
+ */
+export async function requestReorganize(db: Db, id: string, now: Date = new Date()): Promise<void> {
+  await db.update(memos).set({ organizeAttempts: 0, organizeRequestedAt: requestedAtNotBackwards(now) }).where(eq(memos.id, id));
 }
 
 /**
@@ -69,13 +108,20 @@ export async function createMemo(
     .select()
     .from(memos)
     .where(eq(memos.idempotencyKey, input.idempotencyKey ?? ""));
-  return { memo: toDTO(existing), created: false };
+  return { memo: await dto(db, existing), created: false };
 }
 
 export async function listOpenMemos(db: Db): Promise<MemoDTO[]> {
   const rows = await db.select().from(memos).where(eq(memos.status, "open")).orderBy(asc(memos.sortKey), asc(memos.createdAt), asc(memos.id));
   const now = new Date();
-  return rows.map((m) => toDTO(m, now));
+  if (rows.length === 0) return [];
+  const counts = await db
+    .select({ memoId: memoNotes.memoId, n: sql<number>`count(*)::int` })
+    .from(memoNotes)
+    .where(inArray(memoNotes.memoId, rows.map((m) => m.id)))
+    .groupBy(memoNotes.memoId);
+  const byMemo = new Map(counts.map((c) => [c.memoId, c.n]));
+  return rows.map((m) => toDTO(m, now, byMemo.get(m.id) ?? 0));
 }
 
 /**
@@ -122,7 +168,7 @@ export async function setStatus(
     .returning();
   if (!row) return null;
   if (before.status !== status) await recordEvent(db, statusEvent[status], id, { rankAtEvent });
-  return toDTO(row, now);
+  return dto(db, row, now);
 }
 
 export type MemoEdit = {
@@ -142,11 +188,11 @@ export async function updateMemo(db: Db, id: string, patch: MemoEdit): Promise<M
   const fields = (["title", "category", "deadline", "effortMinutes"] as const).filter((f) => patch[f] !== undefined);
   const [before] = await db.select().from(memos).where(eq(memos.id, id));
   if (!before) return null;
-  if (fields.length === 0 && patch.pinned === undefined) return toDTO(before);
+  if (fields.length === 0 && patch.pinned === undefined) return dto(db, before);
   if (fields.length === 0) {
     // unpin only: not an edit of the memo's content
     const [row] = await db.update(memos).set({ pinnedUntil: null }).where(eq(memos.id, id)).returning();
-    return row ? toDTO(row) : null;
+    return row ? dto(db, row) : null;
   }
   const rankAtEvent = await rankAmongOpen(db, before);
   const set: Partial<typeof memos.$inferInsert> = {
@@ -160,10 +206,24 @@ export async function updateMemo(db: Db, id: string, patch: MemoEdit): Promise<M
   const [row] = await db.update(memos).set(set).where(eq(memos.id, id)).returning();
   if (!row) return null;
   await recordEvent(db, "edited", id, { fields: fields as EditableField[], rankAtEvent });
-  return toDTO(row);
+  return dto(db, row);
 }
 
 export async function setPlace(db: Db, id: string, place: string): Promise<MemoDTO | null> {
   const [row] = await db.update(memos).set({ place }).where(eq(memos.id, id)).returning();
-  return row ? toDTO(row) : null;
+  return row ? dto(db, row) : null;
+}
+
+/**
+ * "AIに任せる": removes the named fields from userEdited (chained array_remove, no array parameter)
+ * and asks for another organize pass, in one UPDATE. Returns the memo, or null when it does not exist.
+ */
+export async function releaseFields(db: Db, id: string, fields: EditableField[], now: Date = new Date()): Promise<MemoDTO | null> {
+  const userEdited = fields.reduce<ReturnType<typeof sql>>((acc, f) => sql`array_remove(${acc}, ${f}::text)`, sql`${memos.userEdited}`);
+  const [row] = await db
+    .update(memos)
+    .set({ userEdited: userEdited as unknown as EditableField[], organizeAttempts: 0, organizeRequestedAt: requestedAtNotBackwards(now) })
+    .where(eq(memos.id, id))
+    .returning();
+  return row ? dto(db, row, now) : null;
 }

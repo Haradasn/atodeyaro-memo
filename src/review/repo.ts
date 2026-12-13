@@ -3,7 +3,7 @@ import type { Db } from "@/db/client";
 import { clarifications, events, memos, notifications } from "@/db/schema";
 import { categoryOrder, copy } from "@/copy/ja";
 import type { Candidater } from "@/ai/candidates";
-import { listOpenMemos, type MemoDTO } from "@/memos/repo";
+import { listOpenMemos, requestedAtNotBackwards, type MemoDTO } from "@/memos/repo";
 import { inferVerdict, nextFactor, type Verdict } from "@/notify/plan";
 import { getSettings, setReminderFactor } from "@/notify/settings";
 import { MAX_QUESTIONS } from "@/notify/tick";
@@ -147,8 +147,12 @@ export async function answerQuestion(db: Db, memoId: string, answer: string, now
     .where(and(eq(clarifications.memoId, memoId), eq(clarifications.status, "pending")))
     .returning({ id: clarifications.id });
   if (done.length === 0) return false;
-  // attempts back to 0 so the re-organize can claim the memo again
-  await db.update(memos).set({ ambiguousTerms: [], clarifyQuestion: null, organizeAttempts: 0 }).where(eq(memos.id, memoId));
+  // Same path as a note: attempts back to 0 and organize_requested_at moved on, so a run that is already
+  // in flight (or the list-time retry) re-organizes with the answer.
+  await db
+    .update(memos)
+    .set({ ambiguousTerms: [], clarifyQuestion: null, organizeAttempts: 0, organizeRequestedAt: requestedAtNotBackwards(now) })
+    .where(eq(memos.id, memoId));
   return true;
 }
 

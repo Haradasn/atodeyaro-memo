@@ -3,10 +3,11 @@ import { after } from "next/server";
 import { getDb } from "@/db/client";
 import type { Db } from "@/db/client";
 import { memos } from "@/db/schema";
+import { MAX_ORGANIZE_ATTEMPTS } from "@/ai/limits";
 import { currentOrganizer, organizeMemo } from "@/ai/run";
 
 export const STALE_PENDING_MS = 60_000;
-export const MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS = MAX_ORGANIZE_ATTEMPTS;
 export const RETRY_LIMIT = 5;
 export const LEASE_MS = 90_000;
 
@@ -64,7 +65,7 @@ export async function organizeAfterCreate(id: string, now = new Date()): Promise
 
 /**
  * Runs after the list is returned: re-organizes open memos that are stuck `pending` (60s+ old)
- * or `failed`/`skipped` (the latter only once an organizer exists) with fewer than 3 attempts — oldest first, at most 5. With no organizer it only
+ * or `failed`/`skipped` (the latter only once an organizer exists), or waiting on a note / "organize again", with fewer than 3 attempts — oldest first, at most 5. With no organizer it only
  * marks pending memos `skipped`.
  */
 export async function retryStaleOrganize(now = new Date()): Promise<void> {
@@ -73,9 +74,14 @@ export async function retryStaleOrganize(now = new Date()): Promise<void> {
     const organizer = currentOrganizer();
     const stalePending = and(eq(memos.organizeStatus, "pending"), lt(memos.organizeAttempts, MAX_ATTEMPTS), lte(memos.createdAt, new Date(now.getTime() - STALE_PENDING_MS)));
     const noLease = or(isNull(memos.organizeStartedAt), lt(memos.organizeStartedAt, new Date(now.getTime() - LEASE_MS)));
+    // A note / "organize again" the last run has not covered yet (organize_requested_at newer than organized_at).
+    const wantsReorganize = and(
+      sql`${memos.organizeRequestedAt} > coalesce(${memos.organizedAt}, 'epoch'::timestamptz)`,
+      lt(memos.organizeAttempts, MAX_ATTEMPTS),
+    );
     const retryable = organizer
-      ? or(stalePending, and(or(eq(memos.organizeStatus, "failed"), eq(memos.organizeStatus, "skipped")), lt(memos.organizeAttempts, MAX_ATTEMPTS)))
-      : stalePending;
+      ? or(stalePending, wantsReorganize, and(or(eq(memos.organizeStatus, "failed"), eq(memos.organizeStatus, "skipped")), lt(memos.organizeAttempts, MAX_ATTEMPTS)))
+      : or(stalePending, wantsReorganize); // without an organizer the run only clears "reorganizing"
     const rows = await db
       .select({ id: memos.id })
       .from(memos)

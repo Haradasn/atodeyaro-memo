@@ -65,6 +65,7 @@ test("グリップを下にドラッグすると閉じる", async ({ page }) => 
   await seed(page, ["引っ張って閉じる"]);
   await page.goto("/");
   await rowOf(page, "引っ張って閉じる").locator(".row-main").click();
+  await sheet(page).locator(".sheet").evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished))); // measure after the slide-up
   const grab = sheet(page).locator(".sheet-grab");
   const box = (await grab.boundingBox())!;
   const x = box.x + box.width / 2;
@@ -95,43 +96,141 @@ test("タイトルを直すと一覧に反映され、再読み込み後も残�
   await expect(page.locator("[data-memo-title]")).toHaveText("書き換えた題");
 });
 
-test("「上げる」で順位が上がりピンが付く。「ピンを外す」で外れる", async ({ page }) => {
+test("「上げる」で順位が上がりピンが付く。「…」の「ピンを外す」で外れる", async ({ page }) => {
   await seed(page, ["先のメモ", "後のメモ"]);
   await page.goto("/");
   const rows = page.locator("[data-memo-row] [data-memo-title]");
   await expect(rows.first()).toHaveText(titleOf("先のメモ"));
   await rowOf(page, "後のメモ").locator(".row-main").click();
-  await expect(sheet(page).getByRole("button", { name: "ピンを外す" })).toHaveCount(0);
+  await sheet(page).getByRole("button", { name: "そのほか" }).click();
+  await expect(sheet(page).getByRole("menuitem", { name: "やらない" })).toBeVisible();
+  await expect(sheet(page).getByRole("menuitem", { name: "ピンを外す" })).toHaveCount(0);
+  await page.keyboard.press("Escape"); // closes the menu, not the sheet
+  await expect(sheet(page)).toBeVisible();
+  await expect(sheet(page).getByRole("menu")).toHaveCount(0);
   await sheet(page).getByRole("button", { name: "上げる" }).click();
-  await expect(sheet(page).getByRole("button", { name: "ピンを外す" })).toBeVisible();
   await expect(sheet(page).getByRole("button", { name: "上げる" })).toBeDisabled();
   await expect(rows.first()).toHaveText(titleOf("後のメモ"));
   await expect(rowOf(page, "後のメモ").getByRole("img", { name: "ピン留め中" })).toBeVisible();
-  await sheet(page).getByRole("button", { name: "ピンを外す" }).click();
-  await expect(sheet(page).getByRole("button", { name: "ピンを外す" })).toHaveCount(0);
+  await sheet(page).getByRole("button", { name: "そのほか" }).click();
+  await sheet(page).getByRole("menuitem", { name: "ピンを外す" }).click();
+  await expect(sheet(page).getByRole("menu")).toHaveCount(0);
   await expect(rowOf(page, "後のメモ").getByRole("img", { name: "ピン留め中" })).toHaveCount(0);
 });
 
-test("締め切りを付けると理由が変わり、「消す」で戻る。作業量と分類も選べる", async ({ page }) => {
+test("外側をタップすると「…」のメニューだけ閉じる", async ({ page }) => {
+  await seed(page, ["メニューを閉じる"]);
+  await page.goto("/");
+  await rowOf(page, "メニューを閉じる").locator(".row-main").click();
+  await sheet(page).getByRole("button", { name: "そのほか" }).click();
+  await expect(sheet(page).getByRole("menu")).toBeVisible();
+  await sheet(page).locator(".sheet-body").click({ position: { x: 5, y: 300 } });
+  await expect(sheet(page).getByRole("menu")).toHaveCount(0);
+  await expect(sheet(page)).toBeVisible();
+});
+
+const rowBtn = (page: Page, label: string) => sheet(page).getByRole("button", { name: new RegExp(`^${label}`) });
+
+test("項目カードは同時に1つだけ開き、選ぶと保存して閉じる。締め切りは「なしにする」で戻る", async ({ page }) => {
   await seed(page, ["期限つきにする"]);
   await page.goto("/");
   await rowOf(page, "期限つきにする").locator(".row-main").click();
   await expect(sheet(page)).toContainText("今日メモした");
+  await expect(rowBtn(page, "締め切り")).toContainText("なし");
+  await expect(sheet(page).getByRole("button", { name: "なしにする" })).toHaveCount(0);
+
+  await rowBtn(page, "締め切り").click();
+  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "true");
+  await expect(sheet(page).getByRole("button", { name: "なしにする" })).toHaveCount(0);
+  await rowBtn(page, "作業量").click(); // opening another closes this one
+  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "false");
+  await expect(rowBtn(page, "作業量")).toHaveAttribute("aria-expanded", "true");
+  await rowBtn(page, "作業量").click();
+  await expect(rowBtn(page, "作業量")).toHaveAttribute("aria-expanded", "false");
+
   const day = await page.evaluate(() => {
     const d = new Date(Date.now() + 5 * 86_400_000);
     return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(d);
   });
-  await sheet(page).getByLabel("締め切り").fill(day);
+  await rowBtn(page, "締め切り").click();
+  await sheet(page).getByLabel("締め切りの日").fill(day);
   await expect(sheet(page)).toContainText("締め切りまで5日");
   await expect(rowOf(page, "期限つきにする")).toContainText("締め切りまで5日");
+  await sheet(page).getByLabel("締め切りの日").blur(); // the row closes when the date field is left
+  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "false");
+  await expect(rowBtn(page, "締め切り")).toContainText(/\d{1,2}\/\d{1,2}\([日月火水木金土]\)/);
+
+  await rowBtn(page, "作業量").click();
   await sheet(page).getByRole("button", { name: "30分", exact: true }).click();
-  await expect(sheet(page).getByRole("button", { name: "30分", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(sheet(page)).toContainText("作業30分");
+  await expect(rowBtn(page, "作業量")).toContainText("30分");
+  await expect(rowBtn(page, "作業量")).toHaveAttribute("aria-expanded", "false");
+
+  await rowBtn(page, "分類").click();
   await sheet(page).getByRole("button", { name: "仕事", exact: true }).click();
+  await expect(rowBtn(page, "分類")).toContainText("仕事");
+  await expect(rowBtn(page, "分類")).toHaveAttribute("aria-expanded", "false");
+  await rowBtn(page, "分類").click();
   await expect(sheet(page).getByRole("button", { name: "仕事", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await sheet(page).getByRole("button", { name: "消す" }).click();
+
+  await rowBtn(page, "締め切り").click();
+  await sheet(page).getByRole("button", { name: "なしにする" }).click();
   await expect(sheet(page)).toContainText("今日メモした");
   await expect(sheet(page)).not.toContainText("締め切りまで");
+  await expect(rowBtn(page, "締め切り")).toContainText("なし");
+});
+
+test("手で直した項目には印が付き、「AIに任せる」で外れる。タイトルはフォーカス中だけ出る", async ({ page }) => {
+  await seed(page, ["印を付ける"]);
+  await page.goto("/");
+  await rowOf(page, "印を付ける").locator(".row-main").click();
+  const mark = sheet(page).getByRole("img", { name: "自分で決めた" });
+  await expect(mark).toHaveCount(0);
+  await rowBtn(page, "作業量").click();
+  await sheet(page).getByRole("button", { name: "1時間", exact: true }).click();
+  await expect(mark).toHaveCount(1);
+  await rowBtn(page, "作業量").click();
+  const release = sheet(page).getByRole("button", { name: "AIに任せる" });
+  await expect(release).toBeVisible();
+  const res = page.waitForResponse((r) => r.url().includes("/api/memos/") && r.request().method() === "PATCH");
+  await release.click();
+  expect((await res).request().postDataJSON()).toEqual({ release: ["effortMinutes"] });
+  await expect(mark).toHaveCount(0);
+
+  const input = sheet(page).getByRole("textbox", { name: "タイトル" });
+  await input.fill("決めた題");
+  await input.press("Enter");
+  await expect(page.locator("[data-memo-title]")).toHaveText("決めた題");
+  await expect(sheet(page).getByRole("button", { name: "AIに任せる" })).toHaveCount(0); // not focused
+  await input.focus();
+  await expect(sheet(page).getByRole("button", { name: "AIに任せる" })).toBeVisible();
+  await input.blur();
+  await expect(sheet(page).getByRole("button", { name: "AIに任せる" })).toHaveCount(0);
+
+  await input.focus();
+  const res2 = page.waitForResponse((r) => r.url().includes("/api/memos/") && r.request().method() === "PATCH");
+  await sheet(page).getByRole("button", { name: "AIに任せる" }).click();
+  expect((await res2).request().postDataJSON()).toEqual({ release: ["title"] });
+});
+
+test("締め切りの日付は変えるたびに保存し、行は日付欄を離れるまで開いたまま", async ({ page }) => {
+  await seed(page, ["日付を直す"]);
+  await page.goto("/");
+  await rowOf(page, "日付を直す").locator(".row-main").click();
+  const day = (n: number) =>
+    page.evaluate((k) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date(Date.now() + k * 86_400_000)), n);
+  await rowBtn(page, "締め切り").click();
+  const date = sheet(page).getByLabel("締め切りの日");
+  await date.fill(await day(3));
+  await expect(sheet(page)).toContainText("締め切りまで3日");
+  await date.fill(await day(6));
+  await expect(sheet(page)).toContainText("締め切りまで6日");
+  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "true");
+  await expect(date).toBeVisible();
+  await date.blur();
+  await expect(rowBtn(page, "締め切り")).toHaveAttribute("aria-expanded", "false");
+  const { memos } = await (await page.request.get("/api/memos")).json();
+  expect(memos[0].deadline).toContain(await day(6));
 });
 
 test("「完了」で一覧から消え、「元に戻す」が出る。戻すと一覧に戻る", async ({ page }) => {
@@ -151,7 +250,8 @@ test("「やらない」も同じ経路で一覧から消える", async ({ page 
   await seed(page, ["やらないメモ"]);
   await page.goto("/");
   await rowOf(page, "やらないメモ").locator(".row-main").click();
-  await sheet(page).getByRole("button", { name: "やらない" }).click();
+  await sheet(page).getByRole("button", { name: "そのほか" }).click();
+  await sheet(page).getByRole("menuitem", { name: "やらない" }).click();
   await expect(page.locator("[data-memo-row]")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "元に戻す" })).toBeVisible();
 });
@@ -166,8 +266,10 @@ test("オフラインの編集は「つながってからもう一度」と出�
   await input.press("Enter");
   await expect(sheet(page).getByRole("alert")).toContainText("つながってからもう一度");
   await expect(input).toHaveValue(titleOf("オフライン編集"));
+  await rowBtn(page, "作業量").click();
   await sheet(page).getByRole("button", { name: "3時間", exact: true }).click();
-  await expect(sheet(page).getByRole("button", { name: "3時間", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(sheet(page).getByRole("alert")).toContainText("つながってからもう一度");
+  await expect(rowBtn(page, "作業量")).not.toContainText("3時間"); // the value did not change
 });
 
 test("タイトルを直している途中で外側をタップして閉じ、送れなかったらページに知らせる", async ({ page }) => {
@@ -191,8 +293,9 @@ test("タイトルを直してすぐ作業量チップを1回タップすると�
   await page.goto("/");
   await rowOf(page, "続けて編集").locator(".row-main").click();
   await sheet(page).getByRole("textbox", { name: "タイトル" }).fill("続けた題");
-  await sheet(page).getByRole("button", { name: "3時間", exact: true }).click(); // the tap blurs the title first
-  await expect(sheet(page).getByRole("button", { name: "3時間", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await rowBtn(page, "作業量").click(); // the tap blurs the title first
+  await sheet(page).getByRole("button", { name: "3時間", exact: true }).click();
+  await expect(rowBtn(page, "作業量")).toContainText("3時間");
   await expect(page.locator("[data-memo-title]")).toHaveText("続けた題");
   const { memos } = await (await page.request.get("/api/memos")).json();
   expect(memos[0]).toMatchObject({ title: "続けた題", effortMinutes: 180 });

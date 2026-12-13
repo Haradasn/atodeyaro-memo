@@ -40,6 +40,7 @@
 }
 
 html {
+  overscroll-behavior-y: none; /* no rubber-band: fixed elements (the composer) must not sway with it (WebKit reads it from the root) */
   color-scheme: light dark;
 }
 
@@ -82,6 +83,39 @@ button {
 }
 
 /* Home */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pull {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 8px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  color: var(--action);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pull {
+    transition: none !important;
+  }
+
+  .pull-ring {
+    display: none; /* no drawn mark: only the 「更新中」 text */
+  }
+}
+
 .home {
   max-width: 560px;
   margin: 0 auto;
@@ -358,7 +392,7 @@ button {
   position: fixed;
   left: 0;
   right: 0;
-  bottom: var(--kb-lift, 0px);
+  bottom: var(--composer-lift, 0px);
   display: flex;
   gap: 8px;
   padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
@@ -694,30 +728,10 @@ button {
   margin: 0;
 }
 
-.sheet-h {
-  margin: 0 0 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-sub);
-}
-
 .sheet-reason {
   margin: 0 0 8px;
 }
 
-.sheet-moves,
-.sheet-chiprow,
-.sheet-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.sheet-chips {
-  display: grid;
-  gap: 12px;
-}
 
 .sheet-clarify {
   margin: 0;
@@ -734,8 +748,7 @@ button {
 }
 
 .sheet-btn,
-.sheet-chip,
-.sheet-date {
+.sheet-chip {
   min-height: 44px;
   min-width: 44px;
   padding: 0 14px;
@@ -749,14 +762,12 @@ button {
 }
 
 .sheet-btn:disabled,
-.sheet-chip:disabled,
-.sheet-date:has(input:disabled) {
+.sheet-chip:disabled {
   opacity: 0.4;
 }
 
 .sheet-btn:focus-visible,
-.sheet-chip:focus-visible,
-.sheet-date:focus-within {
+.sheet-chip:focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }
@@ -766,29 +777,223 @@ button {
   background: color-mix(in srgb, var(--action) 18%, transparent);
 }
 
-.sheet-date {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: default;
+.sheet-title-wrap {
+  position: relative;
 }
 
-.sheet-date input {
-  min-height: 40px;
+/* The release line floats under the title so focusing it never shifts the layout. */
+.sheet-title-wrap .prop-release {
+  position: absolute;
+  top: 100%;
+  left: 8px;
+  z-index: 1;
+  margin-top: -8px;
+  padding-right: 8px;
+  background: var(--bg);
+}
+
+.sheet-rank {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+
+.sheet-rank .sheet-reason {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-sub);
+}
+
+.sheet-icon-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--text);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.sheet-icon-btn:disabled {
+  opacity: 0.3;
+}
+
+.sheet-icon-btn:active {
+  background: var(--surface-press);
+}
+
+.sheet-icon-btn:focus-visible,
+.prop-head:focus-visible,
+.prop-text-btn:focus-visible,
+.prop-date:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+/* Property card: 締め切り / 作業量 / 分類 */
+.prop-card {
+  border-radius: 14px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.prop-row + .prop-row {
+  border-top: 1px solid var(--line);
+}
+
+.prop-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
   border: none;
   background: transparent;
   color: var(--text);
   font-size: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.prop-head:active {
+  background: var(--surface-press);
+}
+
+.prop-label {
+  flex: 1;
+  font-size: 15px;
+  color: var(--text-sub);
+}
+
+.prop-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.prop-value[data-empty] {
+  color: var(--text-sub);
+  font-weight: 400;
+}
+
+.prop-deadline {
+  color: var(--deadline);
+}
+
+.prop-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-sub);
+}
+
+.prop-chevron {
+  color: var(--text-sub);
+  transition: transform 0.15s;
+}
+
+.prop-head[aria-expanded="true"] .prop-chevron {
+  transform: rotate(90deg);
+}
+
+.prop-body {
+  padding: 4px 14px 12px;
+}
+
+.prop-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.prop-chips-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.prop-chips-col {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.prop-date {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+}
+
+.prop-text-btn {
+  min-height: 44px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.prop-release {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-sub);
+}
+
+.prop-body .prop-release {
+  margin-top: 4px;
+}
+
+.prop-ai {
+  color: var(--ai);
+  font-size: 13px;
 }
 
 .sheet-actions {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
 }
 
 .sheet-actions .sheet-btn {
   min-height: 52px;
+}
+
+.sheet-done {
+  flex: 1;
+}
+
+.sheet-more {
+  position: relative;
+  flex: none;
+}
+
+.sheet-more-btn {
+  width: 52px;
+  padding: 0;
+  font-size: 22px;
+  line-height: 1;
+}
+
+.sheet-menu {
+  top: auto;
+  bottom: calc(100% + 8px);
+  right: 0;
+  transform-origin: bottom right;
 }
 
 .sheet-btn-primary {
@@ -803,6 +1008,10 @@ button {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .prop-chevron {
+    transition: none;
+  }
+
   .toast,
   .menu-pop {
     animation: none;
@@ -1602,4 +1811,118 @@ body:has(.review) {
 
 .review-bye {
   align-items: flex-start;
+}
+
+/* Notes under the quote: thread, input, and what the AI is doing with them. */
+.notes {
+  display: grid;
+  gap: 8px;
+}
+
+.notes-thread {
+  display: grid;
+  gap: 8px;
+}
+
+.notes-item[data-pending] {
+  opacity: 0.6;
+}
+
+.notes-meta {
+  margin: 4px 0 0 15px;
+}
+
+.notes-older {
+  justify-self: start;
+  color: var(--text-sub);
+  font-size: 14px;
+}
+
+.notes-input {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.notes-area {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 124px; /* about five lines */
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+  resize: none;
+}
+
+.notes-area:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.notes-send {
+  flex: none;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 14px;
+  background: var(--action);
+  color: var(--bg);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.notes-send:disabled {
+  opacity: 0.4;
+}
+
+.notes-send:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.notes-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 20px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-sub);
+}
+
+.notes-ai {
+  color: var(--ai);
+}
+
+/* While a note is being organized, what the AI may change is dimmed. */
+.sheet-body[data-organizing] [data-ai] {
+  opacity: 0.5;
+}
+
+@keyframes ai-flash {
+  from {
+    background: color-mix(in srgb, var(--ai) 12%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+[data-flash] {
+  animation: ai-flash 1.5s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-flash] {
+    animation: none;
+  }
 }

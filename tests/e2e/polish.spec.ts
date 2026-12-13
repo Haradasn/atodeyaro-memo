@@ -26,7 +26,8 @@ test.beforeEach(async ({ page }) => {
 test("「…」メニューは 夜の総括 → 終わったもの → Face IDを登録 → 区切り線 → ログアウト の順", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "メニュー" }).click();
-  const items = page.getByRole("menuitem");
+  // the 通知 item depends on the browser's push support and the server's keys: leave it out of the order check
+  const items = page.getByRole("menuitem").filter({ hasNotText: /通知/ });
   await expect(items).toHaveText(["夜の総括", "終わったもの", "Face IDを登録", "ログアウト"]);
   await expect(items.first()).toHaveAttribute("href", "/review");
   await expect(items.nth(1)).toHaveAttribute("href", "/history");
@@ -43,7 +44,8 @@ test("やらない：シートのボタンと、取り下げ後のトースト",
   await addMemo(page, "取り下げる");
   await page.goto("/");
   await page.locator("[data-memo-row]", { hasText: "取り下げる" }).locator(".row-main").click();
-  await page.getByRole("dialog").getByRole("button", { name: "やらない" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "そのほか" }).click();
+  await page.getByRole("dialog").getByRole("menuitem", { name: "やらない" }).click();
   await expect(page.getByRole("status").filter({ hasText: "やらないことにした" })).toBeVisible();
   await expect(page.getByText("やめ")).toHaveCount(0);
 });

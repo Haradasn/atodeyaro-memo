@@ -32,6 +32,8 @@ export const memos = pgTable("memos", {
   organizeStartedAt: timestamp("organize_started_at", { withTimezone: true }),
   ambiguousTerms: text("ambiguous_terms").array().notNull().default([]),
   clarifyQuestion: text("clarify_question"),
+  /** Set (to the moment of a note or "organize again") when the memo needs organizing again; reorganizing = this is newer than organizedAt. */
+  organizeRequestedAt: timestamp("organize_requested_at", { withTimezone: true }),
   userEdited: text("user_edited").$type<EditableField[]>().array().notNull().default([]),
 }, (t) => [
   index("memos_closed_idx")
@@ -48,6 +50,19 @@ export const events = pgTable("events", {
   payload: jsonb("payload").$type<Record<string, unknown>>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/** A follow-up the user added to a memo ("付け足し"). Read-only; rawText is never changed. */
+export const memoNotes = pgTable("memo_notes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  memoId: uuid("memo_id")
+    .notNull()
+    .references(() => memos.id),
+  text: text("text").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  idempotencyKey: text("idempotency_key").unique(),
+}, (t) => [index("memo_notes_memo_idx").on(t.memoId, t.createdAt)]);
+
+export type MemoNote = typeof memoNotes.$inferSelect;
 
 export type Memo = typeof memos.$inferSelect;
 export type NewMemo = typeof memos.$inferInsert;

@@ -18,6 +18,8 @@ export type OrganizerInput = {
   createdAt: Date;
   now: Date;
   categories: string[];
+  /** What the user added later (oldest first): restatements that win over the original. */
+  notes?: { text: string; createdAt: Date }[];
   /** The user's answer to the night review's question about this memo. */
   clarification?: { question: string; answer: string } | null;
 };

@@ -11,6 +11,8 @@ import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { MemoSheet } from "./MemoSheet";
 import { PasskeyOffer } from "./PasskeyOffer";
+import { PullIndicator } from "./PullIndicator";
+import { usePullToRefresh } from "./usePullToRefresh";
 import { NotifyOffer } from "./NotifyOffer";
 import { enablePush, NOTIFY_LATER, pushState, sendTestPush, type PushState } from "@/notify/client";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
@@ -94,7 +96,7 @@ export function HomeShell() {
   const [saved, setSaved] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [lift, setLift] = useState(0);
+  const [lift, setLift] = useState({ toasts: 0, composer: 0 }); // px above the bottom: toasts follow any focused field, the composer only its own
   const [view, setView] = useState<View>("priority");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [episode, setEpisode] = useState(0); // bumped when a memo is saved: a new pending episode, a fresh poll budget
@@ -118,7 +120,7 @@ export function HomeShell() {
   const sending = useRef(new Set<string>()); // keys of creates whose POST is in flight
   const realIds = useRef(new Map<string, string>()); // idempotencyKey -> server id, for creates already sent
   const cancelledCreates = useRef(new Map<string, "done" | "dropped">()); // creates cancelled while their POST was in flight
-  const sync = useRef<() => void>(() => {});
+  const sync = useRef<() => Promise<boolean>>(async () => true); // resolves false when the list could not be read
   const leavingRef = useRef(false);
   const fadingIds = useRef(new Set<string>()); // completed from the circle, still drawn for a moment: no second status
   const fadeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -131,17 +133,31 @@ export function HomeShell() {
     noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS);
   }, []);
 
-  // Keep the composer and toasts above the on-screen keyboard.
+  // Keep the composer and toasts above the on-screen keyboard. Only while a text field has focus (the keyboard is
+  // up): iOS also moves the visual viewport on a bounce or when the address bar grows, and that must not lift
+  // anything. The composer itself moves only for its own focus.
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const update = () => setLift(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+    const inComposer = (el: EventTarget | Element | null) => el instanceof Element && el.closest(".composer") !== null;
+    const isField = (el: EventTarget | Element | null) =>
+      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el instanceof HTMLElement && el.isContentEditable);
+    const measure = (el: EventTarget | Element | null) => {
+      const up = isField(el) ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      setLift({ toasts: up, composer: inComposer(el) ? up : 0 });
+    };
+    const update = () => measure(document.activeElement);
+    const onFocusOut = (e: FocusEvent) => measure(e.relatedTarget); // focus is moving to relatedTarget (null: nowhere)
     update();
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
+    document.addEventListener("focusin", update);
+    document.addEventListener("focusout", onFocusOut);
     return () => {
       vv.removeEventListener("resize", update);
       vv.removeEventListener("scroll", update);
+      document.removeEventListener("focusin", update);
+      document.removeEventListener("focusout", onFocusOut);
     };
   }, []);
 
@@ -217,25 +233,37 @@ export function HomeShell() {
       return false; // 5xx, 408, 429, ...: keep it and try again later
     }
 
-    async function run() {
+    // The loop in progress (if any): a second caller joins it and gets its outcome, not a made-up success.
+    let inflight: Promise<boolean> = Promise.resolve(true);
+    function run(): Promise<boolean> {
       if (running) {
-        again = true;
-        return;
+        again = true; // the loop already going will read the list again
+        return inflight;
       }
+      inflight = loop();
+      return inflight;
+    }
+
+    async function loop(): Promise<boolean> {
       running = true;
+      let ok = true;
       try {
         do {
           again = false;
           await flush(send);
-          if (cancelled) return;
+          if (cancelled) return true;
           setOps(pending());
           const startedAt = generation.current;
           try {
             const res = await fetch("/api/memos");
-            if (res.status === 401) return toLogin();
+            if (res.status === 401) {
+              toLogin();
+              return true;
+            }
             if (!res.ok) throw new Error(String(res.status));
             const { memos } = (await res.json()) as { memos: MemoDTO[] };
-            if (cancelled) return;
+            if (cancelled) return true;
+            ok = true;
             gotServerList.current = true;
             haveList.current = true;
             attempts = 0;
@@ -249,6 +277,7 @@ export function HomeShell() {
             }
             writeCachedList(memos);
           } catch {
+            ok = false;
             // Offline with a device copy is normal; only complain when there is nothing to show.
             if (!cancelled && !gotServerList.current) {
               if (!noticed && !haveList.current) showNotice(copy.actionFailed);
@@ -259,22 +288,24 @@ export function HomeShell() {
             }
           }
         } while (again);
+        return ok;
       } finally {
         running = false;
       }
     }
 
-    sync.current = () => void run();
+    sync.current = run;
+    const onOnline = () => void run();
     const onVisible = () => {
       if (document.visibilityState === "visible") void run();
     };
     void run();
-    window.addEventListener("online", sync.current);
+    window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
       clearTimeout(retry);
-      window.removeEventListener("online", sync.current);
+      window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [toLogin, showNotice]);
@@ -288,6 +319,8 @@ export function HomeShell() {
     },
     [],
   );
+
+  const pulled = usePullToRefresh(() => sync.current());
 
   const flash = useCallback((text: string) => {
     setSaved(text);
@@ -569,7 +602,8 @@ export function HomeShell() {
   }));
 
   return (
-    <main className="home" style={{ "--kb-lift": `${lift}px` } as React.CSSProperties}>
+    <main className="home" style={{ "--kb-lift": `${lift.toasts}px`, "--composer-lift": `${lift.composer}px` } as React.CSSProperties}>
+      <PullIndicator {...pulled} />
       <header className="home-head">
         <span className="home-date">{today}</span>
         {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
