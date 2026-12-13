@@ -2,6 +2,7 @@ export const copy = {
   appName: "あとでやろう",
   appDescription: "声でメモして、あとでやる",
   saved: "メモった",
+  savedOnDevice: "メモった。つながったら送る",
   empty: "いまは何もない",
   todayTop: "今日の3つ",
   undo: "元に戻す",

@@ -3,13 +3,16 @@
 import { useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
+import type { OutboxOp } from "./outbox";
 
 type Props = {
   onSaved: (memo: MemoDTO) => void;
+  /** The server could not be reached: keep the memo on this device and send it later. */
+  onQueued: (op: OutboxOp) => void;
   onUnauthorized: () => void;
 };
 
-export function Composer({ onSaved, onUnauthorized }: Props) {
+export function Composer({ onSaved, onQueued, onUnauthorized }: Props) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -21,22 +24,30 @@ export function Composer({ onSaved, onUnauthorized }: Props) {
     const value = text.trim();
     if (!value || busy) return;
     if (attempt.current?.text !== value) attempt.current = { text: value, key: crypto.randomUUID() };
+    const key = attempt.current.key;
     setBusy(true);
     setFailed(false);
     try {
       const res = await fetch("/api/memos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: value, source: "web", idempotencyKey: attempt.current.key }),
+        body: JSON.stringify({ text: value, source: "web", idempotencyKey: key }),
       });
       if (res.status === 401) return onUnauthorized();
-      if (!res.ok) throw new Error(String(res.status));
+      if (res.status >= 500) throw new TypeError(String(res.status)); // server trouble: same as offline
+      if (!res.ok) {
+        setFailed(true);
+        return;
+      }
       const { memo } = (await res.json()) as { memo: MemoDTO };
       attempt.current = null;
       setText("");
       onSaved(memo);
     } catch {
-      setFailed(true);
+      // Network error: queue it under the same key, so a later send cannot duplicate it.
+      onQueued({ kind: "create", text: value, idempotencyKey: key });
+      attempt.current = null;
+      setText("");
     } finally {
       setBusy(false);
     }

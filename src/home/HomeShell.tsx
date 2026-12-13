@@ -1,17 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
+import { readCachedList, writeCachedList } from "./cache";
 import { Composer } from "./Composer";
 import { MemoRow } from "./MemoRow";
+import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
 import { UndoToast } from "./UndoToast";
 
 const UNDO_MS = 5000;
 const SAVED_MS = 1500;
 const NOTICE_MS = 4000;
 
-type Undo = { memo: MemoDTO; message: string; settled: Promise<boolean> };
+type Undo = { memo: MemoDTO; message: string };
 
 function formatToday(): string {
   const parts = new Intl.DateTimeFormat("ja-JP", {
@@ -28,25 +30,31 @@ const noopSubscribe = () => () => {};
 
 const bySortKey = (a: MemoDTO, b: MemoDTO) => a.sortKey - b.sortKey;
 
-async function patchStatus(id: string, status: "open" | "done" | "dropped"): Promise<Response> {
-  return fetch(`/api/memos/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ status }),
-  });
-}
+const withMemo = (list: MemoDTO[] | null, memo: MemoDTO) =>
+  list && list.some((m) => m.id === memo.id) ? list : [...(list ?? []), memo].sort(bySortKey);
+
+const createOpOf = (memo: MemoDTO): OutboxOp => ({
+  kind: "create",
+  text: memo.rawText,
+  idempotencyKey: memo.id.slice(PENDING_PREFIX.length),
+});
 
 export function HomeShell() {
   // Empty on the server, the Tokyo date on the client: no hydration mismatch.
   const today = useSyncExternalStore(noopSubscribe, formatToday, () => "");
-  const [memos, setMemos] = useState<MemoDTO[] | null>(null);
-  const [saved, setSaved] = useState(false);
+  // `base` is the last list from the server (or the device cache); `ops` the changes not yet sent.
+  // What is shown is always base + ops, so a pending change can never be lost by a refresh.
+  const [base, setBase] = useState<MemoDTO[] | null>(null);
+  const [ops, setOps] = useState<OutboxOp[]>([]);
+  const [saved, setSaved] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lift, setLift] = useState(0);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const undoTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const gotServerList = useRef(false);
+  const sync = useRef<() => void>(() => {});
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
 
@@ -70,39 +78,97 @@ export function HomeShell() {
     };
   }, []);
 
-  // Load the list; on failure leave it unloaded (never claim "empty") and retry when back online / visible.
-  const loaded = memos !== null;
+  // 1. Draw the device copy (plus unsent changes) before touching the network.
+  useLayoutEffect(() => {
+    // Device-only state: it cannot be read during render (the server render must match), so it is set here, before paint.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    const cached = readCachedList();
+    if (cached) setBase((cur) => cur ?? cached);
+    setOps(pending());
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, []);
+
+  // 2. Send unsent changes, then fetch the latest list. Repeats on `online` and when the app comes back to the
+  //    foreground, and keeps trying until a server list has arrived (a failed first load is never shown as empty).
   useEffect(() => {
-    if (loaded) return;
     let cancelled = false;
-    let inFlight = false;
-    async function load() {
-      if (inFlight) return;
-      inFlight = true;
+    let running = false;
+    let again = false;
+
+    async function send(op: OutboxOp): Promise<boolean> {
+      const res =
+        op.kind === "create"
+          ? await fetch("/api/memos", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text: op.text, source: "web", idempotencyKey: op.idempotencyKey }),
+            })
+          : await fetch(`/api/memos/${op.id}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ status: op.status }),
+            });
+      if (res.status === 401) {
+        toLogin();
+        return false;
+      }
+      if (res.ok) {
+        // Mirror what the server now has, so the list does not flicker before the refetch.
+        if (op.kind === "create") {
+          const { memo } = (await res.json()) as { memo: MemoDTO };
+          setBase((cur) => withMemo(cur, memo));
+        } else if (op.status !== "open") {
+          setBase((cur) => cur && cur.filter((m) => m.id !== op.id));
+        }
+        return true;
+      }
+      return res.status >= 400 && res.status < 500; // the server refused it for good: drop it; 5xx: try again later
+    }
+
+    async function run() {
+      if (running) {
+        again = true;
+        return;
+      }
+      running = true;
       try {
-        const res = await fetch("/api/memos");
-        if (res.status === 401) return toLogin();
-        if (!res.ok) throw new Error(String(res.status));
-        const { memos } = (await res.json()) as { memos: MemoDTO[] };
-        if (!cancelled) setMemos(memos);
-      } catch {
-        if (!cancelled) showNotice(copy.actionFailed);
+        do {
+          again = false;
+          await flush(send);
+          if (cancelled) return;
+          setOps(pending());
+          try {
+            const res = await fetch("/api/memos");
+            if (res.status === 401) return toLogin();
+            if (!res.ok) throw new Error(String(res.status));
+            const { memos } = (await res.json()) as { memos: MemoDTO[] };
+            if (cancelled) return;
+            gotServerList.current = true;
+            setBase(memos);
+            writeCachedList(memos);
+          } catch {
+            // Offline with a device copy is normal; only complain when there is nothing to show.
+            if (!cancelled && !gotServerList.current) showNotice(copy.actionFailed);
+          }
+        } while (again);
       } finally {
-        inFlight = false;
+        running = false;
       }
     }
+
+    sync.current = () => void run();
     const onVisible = () => {
-      if (document.visibilityState === "visible") void load();
+      if (document.visibilityState === "visible") void run();
     };
-    void load();
-    window.addEventListener("online", load);
+    void run();
+    window.addEventListener("online", sync.current);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
-      window.removeEventListener("online", load);
+      window.removeEventListener("online", sync.current);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [loaded, toLogin, showNotice]);
+  }, [toLogin, showNotice]);
 
   useEffect(
     () => () => {
@@ -113,65 +179,71 @@ export function HomeShell() {
     [],
   );
 
-  const onSaved = useCallback((memo: MemoDTO) => {
-    setMemos((cur) => (cur && cur.some((m) => m.id === memo.id) ? cur : [...(cur ?? []), memo].sort(bySortKey)));
-    setSaved(true);
+  const flash = useCallback((text: string) => {
+    setSaved(text);
     clearTimeout(savedTimer.current);
-    savedTimer.current = setTimeout(() => setSaved(false), SAVED_MS);
+    savedTimer.current = setTimeout(() => setSaved(null), SAVED_MS);
   }, []);
 
+  const onSaved = useCallback(
+    (memo: MemoDTO) => {
+      setBase((cur) => withMemo(cur, memo));
+      flash(copy.saved);
+    },
+    [flash],
+  );
+
+  const onQueued = useCallback(
+    (op: OutboxOp) => {
+      enqueue(op);
+      setOps(pending());
+      flash(copy.savedOnDevice);
+    },
+    [flash],
+  );
+
   function leave(memo: MemoDTO, status: "done" | "dropped") {
-    setMemos((cur) => cur && cur.filter((m) => m.id !== memo.id));
+    if (memo.id.startsWith(PENDING_PREFIX)) {
+      removeOp(createOpOf(memo)); // never sent: just cancel it
+    } else {
+      enqueue({ kind: "status", id: memo.id, status });
+      sync.current();
+    }
+    setOps(pending());
     setNotice(null);
-    const settled = patchStatus(memo.id, status).then(
-      (res) => {
-        if (res.status === 401) toLogin();
-        if (res.ok) return true;
-        restore(memo);
-        return false;
-      },
-      () => {
-        restore(memo);
-        return false;
-      },
-    );
-    setUndo({ memo, message: status === "done" ? copy.done : copy.dropped, settled });
+    setUndo({ memo, message: status === "done" ? copy.done : copy.dropped });
     clearTimeout(undoTimer.current);
     undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
   }
 
-  function restore(memo: MemoDTO) {
-    setMemos((cur) => (cur && !cur.some((m) => m.id === memo.id) ? [...cur, memo].sort(bySortKey) : cur));
-    setUndo(null);
-    showNotice(copy.actionFailed);
-  }
-
-  async function undoLast() {
+  function undoLast() {
     if (!undo) return;
-    const { memo, settled } = undo;
+    const { memo } = undo;
     clearTimeout(undoTimer.current);
     setUndo(null);
-    setMemos((cur) => (cur && !cur.some((m) => m.id === memo.id) ? [...cur, memo].sort(bySortKey) : cur));
-    if (!(await settled)) return; // the original change failed and was already rolled back
-    try {
-      const res = await patchStatus(memo.id, "open");
-      if (res.ok) return;
-    } catch {}
-    setMemos((cur) => cur && cur.filter((m) => m.id !== memo.id));
-    showNotice(copy.actionFailed);
+    if (memo.id.startsWith(PENDING_PREFIX)) {
+      enqueue(createOpOf(memo));
+    } else {
+      setBase((cur) => withMemo(cur, memo));
+      enqueue({ kind: "status", id: memo.id, status: "open" });
+    }
+    setOps(pending());
+    sync.current();
   }
 
-  const top = memos?.slice(0, 3) ?? [];
-  const rest = memos?.slice(3) ?? [];
+  // Before any server/device list arrives, show only what was written on this device (never an "empty" claim).
+  const shown = base ? applyPending(base, ops) : ops.some((o) => o.kind === "create") ? applyPending([], ops) : null;
+  const top = shown?.slice(0, 3) ?? [];
+  const rest = shown?.slice(3) ?? [];
 
   return (
     <main className="home" style={{ "--kb-lift": `${lift}px` } as React.CSSProperties}>
       <header className="home-head">
         <span className="home-date">{today}</span>
-        {memos && memos.length > 0 && <span className="meta">{copy.remaining(memos.length)}</span>}
+        {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
       </header>
 
-      {memos && memos.length === 0 && <p className="home-empty">{copy.empty}</p>}
+      {base && shown && shown.length === 0 && <p className="home-empty">{copy.empty}</p>}
 
       {top.length > 0 && (
         <section aria-labelledby="today-top">
@@ -201,7 +273,7 @@ export function HomeShell() {
       <div className="toasts">
         {saved && (
           <div className="toast" role="status">
-            {copy.saved}
+            {saved}
           </div>
         )}
         {undo && <UndoToast message={undo.message} onUndo={undoLast} />}
@@ -212,7 +284,7 @@ export function HomeShell() {
         )}
       </div>
 
-      <Composer onSaved={onSaved} onUnauthorized={toLogin} />
+      <Composer onSaved={onSaved} onQueued={onQueued} onUnauthorized={toLogin} />
     </main>
   );
 }
