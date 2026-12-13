@@ -26,7 +26,17 @@ export const copy = {
   logoutConfirm: "ログアウトする",
   logoutCancel: "やめておく",
   remaining: (n: number) => `残り${n}`,
+  organizing: "整理中",
+  ambiguous: "あいまいな言葉がある",
+  pinned: "ピン留め中",
+  viewSwitch: "表示の切り替え",
+  viewPriority: "優先",
+  viewCategory: "分類",
+  groupCount: (n: number) => `${n}件`,
 };
+
+/** Display order of the 分類 view; anything else (or none) is その他. */
+export const categoryOrder = ["仕事", "家", "趣味", "その他"] as const;
 
 export const reasonCopy = {
   dueToday: "今日が締め切り",

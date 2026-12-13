@@ -38,3 +38,23 @@ export function clearCachedList(storage: Storage | undefined = defaultStorage())
     // blocked storage: nothing more we can do
   }
 }
+
+const VIEW_KEY = "atodeyaro:view:v1";
+export type View = "priority" | "category";
+
+/** The list view the user chose last; "priority" when unknown or storage is blocked. */
+export function readView(storage: Storage | undefined = defaultStorage()): View {
+  try {
+    return storage?.getItem(VIEW_KEY) === "category" ? "category" : "priority";
+  } catch {
+    return "priority";
+  }
+}
+
+export function writeView(view: View, storage: Storage | undefined = defaultStorage()): void {
+  try {
+    storage?.setItem(VIEW_KEY, view);
+  } catch {
+    // blocked storage: the choice just is not remembered
+  }
+}
