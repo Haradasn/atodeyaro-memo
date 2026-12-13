@@ -6,6 +6,10 @@
   --text: #1d2420;
   --scrim: rgb(0 0 0 / 0.45);
   --shadow: rgb(0 0 0 / 0.18);
+  /* Derived from --text and --bg, so they follow the dark blocks below. */
+  --surface: color-mix(in srgb, var(--text) 6%, var(--bg));
+  --line: color-mix(in srgb, var(--text) 15%, transparent);
+  --text-sub: color-mix(in srgb, var(--text) 65%, var(--bg));
 }
 
 @media (prefers-color-scheme: dark) {
@@ -101,14 +105,32 @@ button {
   margin: 8px 0;
   font-size: 13px;
   font-weight: 600;
-  opacity: 0.7;
+  color: var(--text-sub);
 }
 
 .home-empty {
-  margin: 40vh 0 0;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  margin: 30vh 0 0;
   text-align: center;
+}
+
+.home-empty-mark {
+  margin-bottom: 12px;
+  color: var(--action);
+}
+
+.home-empty-title {
+  margin: 0;
   font-size: 17px;
-  opacity: 0.7;
+  font-weight: 600;
+}
+
+.home-empty-sub {
+  margin: 0;
+  font-size: 15px;
+  color: var(--text-sub);
 }
 
 .list {
@@ -120,7 +142,7 @@ button {
 .list-rest {
   margin-top: 16px;
   padding-top: 8px;
-  border-top: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+  border-top: 1px solid var(--line);
 }
 
 .row {
@@ -134,6 +156,11 @@ button {
   gap: 8px;
   background: var(--bg);
   position: relative;
+  transition: background-color 0.1s;
+}
+
+.row-body:active {
+  background: var(--surface);
 }
 
 .row-big .row-body {
@@ -199,7 +226,7 @@ button {
   flex: none;
   margin-left: auto;
   align-self: center;
-  opacity: 0.7;
+  color: var(--text-sub);
 }
 
 .row-pin + .row-organizing {
@@ -208,30 +235,30 @@ button {
 
 .row-reason {
   font-size: 13px;
-  opacity: 0.7;
+  color: var(--text-sub);
 }
 
 .row-reason-deadline {
   color: var(--deadline);
-  opacity: 1;
 }
 
 .view-switch {
   display: flex;
   margin: 0 0 12px;
   padding: 2px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
+  border-radius: 14px;
+  background: var(--surface);
 }
 
 .view-switch button {
   flex: 1;
   min-height: 44px;
   border: none;
-  border-radius: 8px;
+  border-radius: 12px;
   background: transparent;
   color: var(--text);
   cursor: pointer;
+  transition: background-color 0.1s;
 }
 
 .view-switch button[aria-pressed="true"] {
@@ -273,6 +300,36 @@ button {
   inset: 11px;
   border: 2px solid var(--action);
   border-radius: 50%;
+  transition: background-color 0.12s;
+}
+
+.row-circle:active::after {
+  background: var(--surface);
+}
+
+.row-circle-done::after {
+  background: var(--action);
+}
+
+.row-check {
+  position: absolute;
+  inset: 11px;
+  width: 22px;
+  height: 22px;
+  color: var(--bg);
+  pointer-events: none;
+}
+
+.row-check path {
+  stroke-dasharray: 20;
+  stroke-dashoffset: 20;
+  animation: check-draw 0.2s ease-out 0.05s forwards;
+}
+
+@keyframes check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 .row-hint {
@@ -292,7 +349,7 @@ button {
 
 .row-hint-drop {
   justify-content: flex-end;
-  opacity: 0.7;
+  color: var(--text-sub);
 }
 
 .composer {
@@ -304,7 +361,7 @@ button {
   gap: 8px;
   padding: 8px 12px calc(env(safe-area-inset-bottom) + 8px);
   background: var(--bg);
-  border-top: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+  border-top: 1px solid var(--line);
   flex-wrap: wrap;
 }
 
@@ -313,9 +370,9 @@ button {
   min-width: 0;
   min-height: 44px;
   padding: 0 14px;
-  border: 1px solid color-mix(in srgb, var(--text) 30%, transparent);
+  border: 1px solid var(--line);
   border-radius: 22px;
-  background: transparent;
+  background: var(--surface);
   color: var(--text);
 }
 
@@ -338,7 +395,7 @@ button {
 .composer-error {
   flex-basis: 100%;
   margin: 0;
-  opacity: 0.8;
+  color: var(--text-sub);
 }
 
 .toasts {
@@ -363,6 +420,22 @@ button {
   background: var(--text);
   color: var(--bg);
   font-size: 15px;
+  animation: toast-in 0.15s ease-out;
+}
+
+.toast-text {
+  display: grid;
+}
+
+.toast-hint {
+  font-size: 13px;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
 }
 
 .toast-undo-btn {
@@ -389,10 +462,19 @@ button {
   min-height: 44px;
   padding: 0 14px;
   border: none;
-  border-radius: 10px;
+  border-radius: 14px;
   background: transparent;
   color: var(--text);
   cursor: pointer;
+  transition: background-color 0.1s;
+}
+
+.menu-btn:active,
+.menu-item:active,
+.dialog-btn:active,
+.sheet-btn:active,
+.sheet-chip:active {
+  background: var(--surface);
 }
 
 .menu-btn {
@@ -413,18 +495,35 @@ button {
   top: 100%;
   right: 10px;
   z-index: 20;
-  min-width: 160px;
+  min-width: 200px;
   padding: 4px;
-  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
-  border-radius: 12px;
-  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
   box-shadow: 0 4px 16px var(--shadow);
+  transform-origin: top right;
+  animation: menu-pop 0.12s ease-out;
+}
+
+@keyframes menu-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--line);
 }
 
 .menu-item {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
   text-align: left;
+  text-decoration: none;
   font-size: 16px;
 }
 
@@ -443,7 +542,7 @@ button {
   width: min(calc(100% - 32px), 360px);
   padding: 20px 16px 12px;
   border: none;
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--bg);
   color: var(--text);
 }
@@ -464,6 +563,7 @@ button {
 }
 
 .dialog-btn {
+  min-height: 52px;
   font-size: 16px;
   font-weight: 600;
 }
@@ -537,7 +637,7 @@ button {
   width: 40px;
   height: 5px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--text) 30%, transparent);
+  background: var(--text-sub);
 }
 
 .sheet-body {
@@ -555,7 +655,7 @@ button {
   min-height: 44px;
   padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 14px;
   background: transparent;
   color: var(--text);
   font-size: 20px;
@@ -570,7 +670,7 @@ button {
 .sheet-quote {
   margin: 0;
   padding: 8px 12px;
-  border-left: 3px solid color-mix(in srgb, var(--text) 30%, transparent);
+  border-left: 3px solid var(--line);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -586,7 +686,7 @@ button {
   margin: 0 0 4px;
   font-size: 13px;
   font-weight: 600;
-  opacity: 0.7;
+  color: var(--text-sub);
 }
 
 .sheet-reason {
@@ -627,9 +727,9 @@ button {
   min-height: 44px;
   min-width: 44px;
   padding: 0 14px;
-  border: 1px solid color-mix(in srgb, var(--text) 35%, transparent);
-  border-radius: 12px;
-  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
   color: var(--text);
   font-size: 16px;
   font-weight: 600;
@@ -672,11 +772,29 @@ button {
 .sheet-actions {
   flex: none;
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
-  border-top: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+  border-top: 1px solid var(--line);
 }
 
 .sheet-btn-primary {
+  min-height: 52px;
   border-color: var(--action);
   background: var(--action);
   color: var(--bg);
+}
+
+.sheet-btn-primary:active {
+  background: var(--action);
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .menu-pop {
+    animation: none;
+  }
+
+  .row-check path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
 }

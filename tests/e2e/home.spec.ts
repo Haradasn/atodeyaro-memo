@@ -73,7 +73,7 @@ test("完了 → 一覧から消え、『元に戻す』で戻る", async ({ pag
   await expect(titles).toHaveText(["歯医者を予約する", "田中さんに返信"].map(titleOf));
 });
 
-test("右スワイプで完了、左スワイプでやめる（端20px内は受け付けない）", async ({ page }) => {
+test("右スワイプで完了、左スワイプでやらない（端20px内は受け付けない）", async ({ page }) => {
   await addMemo(page, "右へ");
   await addMemo(page, "左へ");
   await addMemo(page, "端から");

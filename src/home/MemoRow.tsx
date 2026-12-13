@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import type { MemoDTO } from "@/memos/repo";
 
@@ -8,6 +8,8 @@ const EDGE_PX = 20;
 const COMMIT_PX = 80;
 const INTENT_PX = 10;
 const CIRCLED = ["①", "②", "③"];
+/** How long the circle fills and the check draws before the row leaves (the removal waits this long). */
+const CHECK_MS = 220;
 
 type Props = {
   memo: MemoDTO;
@@ -25,6 +27,24 @@ export function MemoRow({ memo, rank, onDone, onDrop, onOpen, now }: Props) {
   const [dx, setDx] = useState(0);
   const drag = useRef<{ x: number; y: number; active: boolean; dx: number } | null>(null);
   const swiped = useRef(false); // the touch in progress (or just ended) was a swipe, not a tap
+  const [completing, setCompleting] = useState(false);
+  // The timer outlives the row on purpose (a list refresh may unmount it): the completion must still be sent.
+  const doneNow = useRef(onDone);
+  useEffect(() => {
+    doneNow.current = onDone;
+  });
+
+  // Tap on the circle: fill it and draw the check, then hand over to the normal completion.
+  // With reduced motion there is nothing to draw, so it completes at once.
+  function complete() {
+    if (completing) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      onDone(memo);
+      return;
+    }
+    setCompleting(true);
+    setTimeout(() => doneNow.current(memo), CHECK_MS);
+  }
 
   function onTouchStart(e: React.TouchEvent) {
     swiped.current = false;
@@ -89,7 +109,18 @@ export function MemoRow({ memo, rank, onDone, onDrop, onOpen, now }: Props) {
         }}
       >
         {big && <span className="row-rank">{CIRCLED[rank]}</span>}
-        <button type="button" className="row-circle" aria-label={copy.done} onClick={() => onDone(memo)} />
+        <button
+          type="button"
+          className={completing ? "row-circle row-circle-done" : "row-circle"}
+          aria-label={copy.done}
+          onClick={complete}
+        >
+          {completing && (
+            <svg className="row-check" viewBox="0 0 22 22" aria-hidden="true">
+              <path d="M6 11.5 L9.8 15 L16 7.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
+        </button>
         <button
           type="button"
           className="row-main"

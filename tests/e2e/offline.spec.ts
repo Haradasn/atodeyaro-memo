@@ -307,9 +307,9 @@ test.describe("ログアウト", () => {
     await expect(page.getByRole("button", { name: "元に戻す" })).toHaveCount(0);
   });
 
-  test("未送信がある → やめておく で残り、フォーカスはメニューに戻る", async ({ page }) => {
+  test("未送信がある → ログアウトしない で残り、フォーカスはメニューに戻る", async ({ page }) => {
     await queueOneAndAsk(page);
-    await page.getByRole("button", { name: "やめておく" }).click();
+    await page.getByRole("button", { name: "ログアウトしない" }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(page).toHaveURL(/\/$/);
     expect(await outbox(page)).toContain("done");
@@ -368,6 +368,7 @@ test.describe("ログアウト", () => {
     await expect(page.getByText("401になる")).toBeVisible();
     await goOffline(page);
     await page.getByRole("button", { name: "完了" }).click();
+    await expect(page.getByText("401になる")).toHaveCount(0); // the completion animation (~220ms) ends with the op queued
     await page.unroute("**/api/**");
     await page.route("**/api/**", (route) => route.fulfill({ status: 401, body: "{}" }));
     await page.evaluate(() => window.dispatchEvent(new Event("online")));

@@ -1,0 +1,127 @@
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+async function login(page: Page) {
+  const res = await page.request.post("/api/login", { data: { password: "e2e-password-e2e-password" } });
+  expect(res.ok()).toBe(true);
+}
+
+async function resetMemos(page: Page) {
+  const { memos } = await (await page.request.get("/api/memos")).json();
+  for (const m of memos) await page.request.patch(`/api/memos/${m.id}`, { data: { status: "dropped" } });
+}
+
+async function addMemo(page: Page, text: string) {
+  const res = await page.request.post("/api/memos", {
+    data: { text, source: "web", idempotencyKey: crypto.randomUUID() },
+  });
+  expect(res.ok()).toBe(true);
+}
+
+test.beforeEach(async ({ page }) => {
+  await login(page);
+  await resetMemos(page);
+});
+
+test("「…」メニューは 終わったもの → 区切り線 → ログアウト の順", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "メニュー" }).click();
+  const items = page.getByRole("menuitem");
+  await expect(items).toHaveText(["終わったもの", "ログアウト"]);
+  await expect(items.first()).toHaveAttribute("href", "/history");
+  await expect(page.getByRole("menu").getByRole("separator")).toHaveCount(1);
+});
+
+test("空の状態は2行（いまは何もない／思いついたら下にどうぞ）", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("いまは何もない")).toBeVisible();
+  await expect(page.getByText("思いついたら下にどうぞ")).toBeVisible();
+});
+
+test("やらない：シートのボタンと、スワイプ後のトースト", async ({ page }) => {
+  await addMemo(page, "取り下げる");
+  await page.goto("/");
+  await page.locator("[data-memo-row]", { hasText: "取り下げる" }).locator(".row-main").click();
+  await page.getByRole("dialog").getByRole("button", { name: "やらない" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "やらないことにした" })).toBeVisible();
+  await expect(page.getByText("やめ")).toHaveCount(0);
+});
+
+test("完了のあと、最初の3回だけ「終わったものから戻せる」が出る", async ({ page }) => {
+  for (const t of ["一", "二", "三", "四"]) await addMemo(page, t);
+  await page.goto("/");
+  const hint = page.getByText("終わったものから戻せる");
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole("button", { name: "完了" }).first().click();
+    await expect(page.locator("[data-memo-row]")).toHaveCount(3 - i); // the row has left (animation done)
+    await expect(hint).toBeVisible();
+  }
+  await page.getByRole("button", { name: "完了" }).first().click();
+  await expect(page.locator("[data-memo-row]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "元に戻す" })).toBeVisible();
+  await expect(hint).toHaveCount(0);
+});
+
+test("localStorage が使えなくても完了できる", async ({ page }) => {
+  await addMemo(page, "ストレージ不可");
+  await page.addInitScript(() => {
+    const orig = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (k: string) {
+      if (k === "atodeyaro:hint:history:v1") throw new Error("denied");
+      return orig.call(this, k);
+    };
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (k === "atodeyaro:hint:history:v1") throw new Error("denied");
+      return set.call(this, k, v);
+    };
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "完了" }).first().click();
+  await expect(page.getByText("ストレージ不可")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "元に戻す" })).toBeVisible();
+});
+
+test("完了の丸は塗られてチェックが描かれ、動きを減らす設定では描かれずにすぐ消える", async ({ page }) => {
+  await addMemo(page, "動き");
+  await page.goto("/");
+  const row = page.locator("[data-memo-row]", { hasText: "動き" });
+  await row.getByRole("button", { name: "完了" }).click();
+  await expect(row.locator(".row-circle-done")).toHaveCount(1);
+  await expect(page.getByText("動き")).toHaveCount(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("button", { name: "元に戻す" }).click();
+  await expect(page.getByText("動き")).toBeVisible();
+  await row.getByRole("button", { name: "完了" }).click();
+  await expect(page.getByText("動き")).toHaveCount(0);
+});
+
+test("ダークでも派生トークンが効く（背景・文字・--text-sub が変わる）", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  const vals = await page.evaluate(() => {
+    const cs = getComputedStyle(document.documentElement);
+    const sub = document.createElement("p");
+    sub.style.color = "var(--text-sub)";
+    sub.style.backgroundColor = "var(--surface)";
+    document.body.append(sub);
+    const s = getComputedStyle(sub);
+    return { bg: getComputedStyle(document.body).backgroundColor, sub: s.color, surface: s.backgroundColor, line: cs.getPropertyValue("--line").trim() };
+  });
+  expect(vals.bg).toBe("rgb(20, 25, 23)");
+  expect(vals.sub).not.toBe("");
+  expect(vals.surface).not.toBe("rgba(0, 0, 0, 0)");
+  expect(vals.line).not.toBe("");
+});
+
+test("manifest：名前・maskable、title", async ({ page }) => {
+  const m = await (await page.request.get("/manifest.webmanifest")).json();
+  expect(m.name).toBe("あとでやろメモ");
+  expect(m.short_name).toBe("あとでやろメモ");
+  expect(m.icons).toEqual(
+    expect.arrayContaining([expect.objectContaining({ purpose: "maskable", sizes: "512x512" })]),
+  );
+  await page.goto("/");
+  await expect(page).toHaveTitle("あとでやろメモ");
+});

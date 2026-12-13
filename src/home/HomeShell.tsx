@@ -17,7 +17,22 @@ const NOTICE_MS = 4000;
 const POLL_MS = 3000;
 const MAX_POLLS = 10; // per pending episode
 
-type Undo = { memo: MemoDTO; message: string };
+type Undo = { memo: MemoDTO; message: string; hint?: string };
+
+const HINT_KEY = "atodeyaro:hint:history:v1";
+const HINT_TIMES = 3;
+
+/** True for the first few completions on this device (counted in localStorage; any failure just means no hint). */
+function takeHistoryHint(): boolean {
+  try {
+    const n = Number(localStorage.getItem(HINT_KEY)) || 0;
+    if (n >= HINT_TIMES) return false;
+    localStorage.setItem(HINT_KEY, String(n + 1));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function formatToday(): string {
   const parts = new Intl.DateTimeFormat("ja-JP", {
@@ -318,7 +333,11 @@ export function HomeShell() {
     }
     setOps(pending());
     setNotice(null);
-    setUndo({ memo, message: status === "done" ? copy.done : copy.dropped });
+    setUndo({
+      memo,
+      message: status === "done" ? copy.done : copy.dropped,
+      hint: status === "done" && takeHistoryHint() ? copy.historyHint : undefined,
+    });
     clearTimeout(undoTimer.current);
     undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
   }
@@ -414,7 +433,15 @@ export function HomeShell() {
         <HeaderMenu onBusy={setLeaving} onFailed={() => showNotice(copy.logoutFailed)} />
       </header>
 
-      {base && shown && shown.length === 0 && <p className="home-empty">{copy.empty}</p>}
+      {base && shown && shown.length === 0 && (
+        <div className="home-empty">
+          <svg className="home-empty-mark" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+            <circle cx="20" cy="20" r="17" fill="none" stroke="currentColor" strokeWidth="2.5" />
+          </svg>
+          <p className="home-empty-title">{copy.empty}</p>
+          <p className="home-empty-sub">{copy.emptyHint}</p>
+        </div>
+      )}
 
       {shown && shown.length > 0 && (
         <div className="view-switch" role="group" aria-label={copy.viewSwitch}>
@@ -464,7 +491,7 @@ export function HomeShell() {
             {saved}
           </div>
         )}
-        {undo && <UndoToast message={undo.message} onUndo={undoLast} />}
+        {undo && <UndoToast message={undo.message} hint={undo.hint} onUndo={undoLast} />}
         {notice && (
           <div className="toast" role="alert">
             {notice}

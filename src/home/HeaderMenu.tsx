@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import { clearCachedList } from "./cache";
@@ -9,7 +10,7 @@ import { clearOutbox, pending, type OutboxOp } from "./outbox";
 const LOGOUT_TIMEOUT_MS = 8000;
 const opKey = (o: OutboxOp) => o.uid ?? JSON.stringify(o);
 
-/** The 「…」 menu in the home header. Holds 「ログアウト」 for now. */
+/** The 「…」 menu in the home header: 「終わったもの」, a divider, 「ログアウト」. */
 export function HeaderMenu({ onFailed, onBusy }: { onFailed: () => void; onBusy: (busy: boolean) => void }) {
   const [open, setOpen] = useState(false);
   const [unsent, setUnsent] = useState<number | null>(null); // set while the confirmation is shown
@@ -17,7 +18,7 @@ export function HeaderMenu({ onFailed, onBusy }: { onFailed: () => void; onBusy:
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
-  const firstItem = useRef<HTMLButtonElement>(null);
+  const firstItem = useRef<HTMLAnchorElement>(null);
   const confirming = unsent !== null;
 
   useEffect(() => {
@@ -116,7 +117,11 @@ export function HeaderMenu({ onFailed, onBusy }: { onFailed: () => void; onBusy:
         <>
           <div className="menu-catcher" onClick={() => setOpen(false)} />
           <div className="menu-pop" role="menu">
-            <button type="button" ref={firstItem} role="menuitem" className="menu-item" onClick={start}>
+            <Link href="/history" ref={firstItem} role="menuitem" className="menu-item">
+              {copy.history}
+            </Link>
+            <div className="menu-sep" role="separator" />
+            <button type="button" role="menuitem" className="menu-item" onClick={start}>
               {copy.logout}
             </button>
           </div>
