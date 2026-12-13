@@ -197,3 +197,20 @@ test("タイトルを直してすぐ作業量チップを1回タップすると�
   const { memos } = await (await page.request.get("/api/memos")).json();
   expect(memos[0]).toMatchObject({ title: "続けた題", effortMinutes: 180 });
 });
+
+test("送信中に打ち足したタイトルは、返事が来ても消えない", async ({ page }) => {
+  await seed(page, ["打ち足す"]);
+  await page.goto("/");
+  await rowOf(page, "打ち足す").locator(".row-main").click();
+  await page.route("**/api/memos/*", async (route) => {
+    await new Promise((r) => setTimeout(r, 600));
+    await route.continue();
+  });
+  const input = sheet(page).getByRole("textbox", { name: "タイトル" });
+  await input.fill("前半");
+  await input.blur(); // sends 「前半」; the answer is 600ms away
+  await input.focus();
+  await input.pressSequentially("後半");
+  await expect(page.locator("[data-memo-title]")).toHaveText("前半", { timeout: 5000 });
+  await expect(input).toHaveValue("前半後半");
+});

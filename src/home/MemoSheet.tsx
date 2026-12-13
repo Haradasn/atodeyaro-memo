@@ -42,6 +42,7 @@ type Props = {
 };
 
 const NOTE_MS = 4000;
+const REQUEST_TIMEOUT_MS = 8000;
 
 export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdated, onUnauthorized, onFailed }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -49,6 +50,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   const [note, setNote] = useState<string | null>(null);
   const queue = useRef<Promise<unknown>>(Promise.resolve()); // requests go out one at a time, in the order they were made
   const mounted = useRef(true);
+  const gone = useRef({ failed: false, unauthorized: false }); // what was already reported after the sheet closed
   const noteTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [dy, setDy] = useState(0);
   const drag = useRef<{ y: number; dy: number } | null>(null);
@@ -67,26 +69,31 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
 
   /** Edits and moves are online-only: on any failure nothing changes and the sheet says so. */
   async function sendNow(path: string, init: { method: string; body: object }): Promise<boolean> {
-    setNote(null);
     try {
       const res = await fetch(`/api/memos/${memo.id}${path}`, {
         method: init.method,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(init.body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS), // a hung request must not stall the queue
       });
       if (res.status === 401) {
-        onUnauthorized();
+        if (mounted.current || !gone.current.unauthorized) onUnauthorized();
+        if (!mounted.current) gone.current.unauthorized = true;
         return false;
       }
       if (!res.ok) throw new Error(String(res.status));
       onUpdated(((await res.json()) as { memo: MemoDTO }).memo);
+      if (mounted.current) setNote(null);
       return true;
     } catch {
       if (mounted.current) {
         setNote(copy.editFailed);
         clearTimeout(noteTimer.current);
         noteTimer.current = setTimeout(() => setNote(null), NOTE_MS);
-      } else onFailed(); // dismissed while the request was out: say so on the page
+      } else if (!gone.current.failed) {
+        gone.current.failed = true; // one toast per burst
+        onFailed(); // dismissed while the request was out: say so on the page
+      }
       return false;
     }
   }
@@ -107,7 +114,8 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
     if (draft === null) return;
     const next = draft.trim();
     if (next && next !== title && next.length <= TITLE_MAX) await patch({ title: next });
-    setDraft(null);
+    // keep anything typed while the request was out
+    setDraft((cur) => (cur === draft ? null : cur));
   }
 
   const pinned = memo.pinnedUntil !== null && Date.parse(memo.pinnedUntil) > now;
@@ -206,7 +214,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
                 <input
                   type="date"
                   value={memo.deadline ? tokyoDate(memo.deadline) : ""}
-                        onChange={(e) => {
+                  onChange={(e) => {
                     const v = e.target.value;
                     if (v) void patch({ deadline: `${v}T23:59:00+09:00` });
                     else if (memo.deadline) void patch({ deadline: null });
@@ -227,7 +235,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
                   type="button"
                   className="sheet-chip"
                   aria-pressed={memo.effortMinutes === minutes}
-                        onClick={() => void patch({ effortMinutes: memo.effortMinutes === minutes ? null : minutes })}
+                  onClick={() => void patch({ effortMinutes: memo.effortMinutes === minutes ? null : minutes })}
                 >
                   {label}
                 </button>
@@ -241,7 +249,7 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
                   type="button"
                   className="sheet-chip"
                   aria-pressed={category === name}
-                        onClick={() => {
+                  onClick={() => {
                     if (category !== name) void patch({ category: name });
                   }}
                 >
