@@ -35,7 +35,8 @@ async function passwordLogin(page: Page) {
 
 async function logoutFromMenu(page: Page) {
   await page.getByLabel("メニュー").click();
-  await page.getByRole("menuitem", { name: "ログアウト" }).click();
+  await page.getByRole("menuitem", { name: "設定" }).click();
+  await page.getByRole("button", { name: "ログアウト", exact: true }).click();
   await expect(page).toHaveURL(/\/login$/);
 }
 
@@ -80,15 +81,22 @@ test("案内はパスワードで入った直後だけ（APIでログインし�
   await expect(page.getByText(OFFER)).toBeHidden();
 });
 
-test("「…」メニューの「Face IDを登録」（終わったものとログアウトの間）から登録できる", async ({ page }) => {
+test("設定の「ログイン」カードの「Face IDを登録」（パスキー一覧の末尾）から登録できる", async ({ page }) => {
   const res = await page.request.post("/api/login", { data: { password: PASSWORD } });
   expect(res.ok()).toBe(true);
   await page.goto("/");
   await page.getByLabel("メニュー").click();
-  const items = await page.getByRole("menuitem").allTextContents();
-  expect(items.filter((t) => !t.includes("通知"))).toEqual(["夜の総括", "終わったもの", "Face IDを登録", "ログアウト"]);
-  await page.getByRole("menuitem", { name: "Face IDを登録" }).click();
+  await page.getByRole("menuitem", { name: "設定" }).click();
+  const card = page.getByRole("region", { name: "ログイン" });
+  const rows = card.getByRole("button");
+  await expect(rows.last()).toHaveText("Face IDを登録");
+  const keys = card.getByRole("button", { name: /^名前なし/ });
+  await expect(rows).not.toHaveCount(0);
+  const before = await keys.count(); // earlier tests of this file may have registered some already
+  await rows.last().click();
   await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
+  await expect(keys).toHaveCount(before + 1);
+  await expect(card.getByRole("button").last()).toHaveText("Face IDを登録");
 });
 
 test("パスキーの候補をキーボードに出すため、パスワード欄は webauthn 付き（開いたとき）", async ({ page }) => {

@@ -1972,3 +1972,135 @@ body:has(.review) {
     animation: none;
   }
 }
+
+/* Settings (/settings): the cards reuse .prop-card / .prop-head from the memo sheet */
+.settings .prop-card {
+  margin-bottom: 24px;
+}
+
+.set-h {
+  margin: 0 0 8px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-sub);
+}
+
+.set-state {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 16px;
+}
+
+.set-state-text {
+  flex: 1;
+}
+
+.set-state-text p {
+  margin: 0;
+}
+
+.set-empty,
+.set-note {
+  color: var(--text-sub);
+}
+
+.set-note {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.set-state-text .set-note {
+  margin-top: 2px;
+}
+
+.set-static {
+  cursor: default;
+}
+
+.set-static:active {
+  background: transparent;
+}
+
+.set-static .prop-value {
+  font-size: 15px;
+  font-weight: 400;
+  text-align: right;
+}
+
+.set-key {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.set-key-name,
+.set-key-meta {
+  display: block;
+}
+
+.set-key-name {
+  font-size: 16px;
+  color: var(--text);
+}
+
+.set-key-meta {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.set-action-label {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.set-action:disabled {
+  opacity: 0.6;
+}
+
+.set-logout {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  border: none;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.set-logout:active {
+  background: var(--surface-press);
+}
+
+.set-logout:disabled {
+  opacity: 0.6;
+}
+
+.set-logout:focus-visible,
+.set-action:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+
+.set-skel {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 14px;
+}
+
+.set-skel span {
+  width: 45%;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--surface-press);
+}
+
+.set-skel + .set-skel {
+  border-top: 1px solid var(--line);
+}

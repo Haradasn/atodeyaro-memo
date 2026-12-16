@@ -258,9 +258,12 @@ test("端末に保存できないときは、保存したと言わずに文字�
 test.describe("ログアウト", () => {
   const OUTBOX = "atodeyaro:outbox:v1";
   const outbox = (page: Page) => page.evaluate((k) => localStorage.getItem(k), OUTBOX);
+  // Logout lives at the bottom of the settings screen: reach it through the 「…」 menu (a client-side navigation).
   const openMenu = async (page: Page) => {
     await page.getByRole("button", { name: "メニュー" }).click();
-    await page.getByRole("menuitem", { name: "ログアウト" }).click();
+    await page.getByRole("menuitem", { name: "設定" }).click();
+    await expect(page).toHaveURL(/\/settings$/);
+    await page.getByRole("button", { name: "ログアウト", exact: true }).click();
   };
   // Leaves one unsent "done" op on the device and the confirmation open (page offline).
   async function queueOneAndAsk(page: Page) {
@@ -294,7 +297,7 @@ test.describe("ログアウト", () => {
   test("メニューはEscで閉じ、外側のタップは下の行に伝わらず閉じるだけ", async ({ page }) => {
     await addMemo(page, "下の行");
     await page.goto("/");
-    const item = page.getByRole("menuitem", { name: "ログアウト" });
+    const item = page.getByRole("menuitem", { name: "設定" });
     await page.getByRole("button", { name: "メニュー" }).click();
     await expect(item).toBeVisible();
     await page.keyboard.press("Escape");
@@ -307,13 +310,13 @@ test.describe("ログアウト", () => {
     await expect(page.getByRole("button", { name: "元に戻す" })).toHaveCount(0);
   });
 
-  test("未送信がある → ログアウトしない で残り、フォーカスはメニューに戻る", async ({ page }) => {
+  test("未送信がある → ログアウトしない で残り、フォーカスはログアウトのボタンに戻る", async ({ page }) => {
     await queueOneAndAsk(page);
     await page.getByRole("button", { name: "ログアウトしない" }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/settings$/);
     expect(await outbox(page)).toContain("done");
-    await expect(page.getByRole("button", { name: "メニュー" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "ログアウト", exact: true })).toBeFocused();
   });
 
   test("ログアウトに失敗したら何も消さず、通知は確認の上に出る", async ({ page }) => {
@@ -323,7 +326,7 @@ test.describe("ログアウト", () => {
     await expect(toast).toBeVisible();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
     expect(await outbox(page)).toContain("done");
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/settings$/);
     const covered = await toast.evaluate((el) => {
       const r = el.getBoundingClientRect();
       const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
@@ -337,7 +340,7 @@ test.describe("ログアウト", () => {
     await addOpBehindTheBack(page);
     await page.getByRole("button", { name: "ログアウトする" }).click();
     await expect(page.getByRole("alertdialog")).toContainText("2件");
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page).toHaveURL(/\/settings$/);
   });
 
   test("確認中に未送信が減ったら（送れた）、もう一度聞かずにログアウトする", async ({ page }) => {
@@ -356,7 +359,13 @@ test.describe("ログアウト", () => {
       await route.continue();
     });
     await openMenu(page);
-    await expect(page.getByPlaceholder("メモする…")).toBeDisabled();
+    // nothing on the settings screen can be tapped while the request is out
+    const covered = await page.getByRole("button", { name: /^朝 / }).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) !== el;
+    });
+    expect(covered).toBe(true);
+    await expect(page.getByRole("button", { name: "ログアウト", exact: true })).toBeDisabled();
     await addOpBehindTheBack(page);
     await expect(page).toHaveURL(/\/login$/);
     expect(await outbox(page)).toContain('"id":"x"');

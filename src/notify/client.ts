@@ -85,6 +85,23 @@ export async function enablePush(): Promise<"on" | "denied" | "failed"> {
   }
 }
 
+/** When a notification last reached this device: null = none yet (or not registered), undefined = could not be read. */
+export async function pushLastSuccess(): Promise<string | null | undefined> {
+  try {
+    const sub = await currentSubscription();
+    if (!sub) return null;
+    const res = await fetch("/api/push/status", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ endpoint: sub.endpoint }),
+    });
+    if (!res.ok) return undefined;
+    return ((await res.json()) as { lastSuccessAt: string | null }).lastSuccessAt;
+  } catch {
+    return undefined;
+  }
+}
+
 /** How many devices accepted the test notification, or null when it could not be sent. */
 export async function sendTestPush(): Promise<number | null> {
   try {

@@ -13,7 +13,7 @@ import { MemoSheet } from "./MemoSheet";
 import { PasskeyOffer } from "./PasskeyOffer";
 import { PullPage } from "./PullPage";
 import { NotifyOffer } from "./NotifyOffer";
-import { enablePush, NOTIFY_LATER, pushState, sendTestPush, type PushState } from "@/notify/client";
+import { enablePush, NOTIFY_LATER, pushState, type PushState } from "@/notify/client";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
 import { PERMANENT, requestOp } from "./sendStatus";
 import { UndoToast } from "./UndoToast";
@@ -100,7 +100,6 @@ export function HomeShell() {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [episode, setEpisode] = useState(0); // bumped when a memo is saved: a new pending episode, a fresh poll budget
   const [now, setNow] = useState(0); // when the list on screen was fetched (pins are judged against it)
-  const [leaving, setLeaving] = useState(false); // a logout is in progress
   const [offer, setOffer] = useState(false); // the one-time 「Face IDで入れるようにする？」 card
   const [registering, setRegistering] = useState(false);
   const passkeys = usePasskeySupport();
@@ -120,7 +119,6 @@ export function HomeShell() {
   const realIds = useRef(new Map<string, string>()); // idempotencyKey -> server id, for creates already sent
   const cancelledCreates = useRef(new Map<string, "done" | "dropped">()); // creates cancelled while their POST was in flight
   const sync = useRef<() => Promise<boolean>>(async () => true); // resolves false when the list could not be read
-  const leavingRef = useRef(false);
   const fadingIds = useRef(new Set<string>()); // completed from the circle, still drawn for a moment: no second status
   const fadeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
@@ -395,15 +393,6 @@ export function HomeShell() {
     } else showNotice(copy.notifyFailed);
   }, [push, flash, showNotice]);
 
-  const testPush = useCallback(async () => {
-    const n = await sendTestPush();
-    if (n === null) showNotice(copy.actionFailed);
-    else if (n === 0) {
-      setPush("off");
-      showNotice(copy.notifyTestNone);
-    } else flash(copy.notifyTestSent);
-  }, [flash, showNotice]);
-
   const notifyLater = useCallback(() => {
     setNotifyCard(false);
     try {
@@ -541,14 +530,10 @@ export function HomeShell() {
   // While the server is still organizing something, ask for the list again (the same GET/merge path as everything
   // else). Paused while offline or in the background; gives up after MAX_POLLS so a stuck memo cannot poll forever.
   useEffect(() => {
-    leavingRef.current = leaving;
-  }, [leaving]);
-
-  useEffect(() => {
     if (!waiting) return;
     let polls = 0; // the budget belongs to this pending episode (it ends when nothing is pending or a memo is saved)
     const id = setInterval(() => {
-      if (document.hidden || !navigator.onLine || leavingRef.current) return;
+      if (document.hidden || !navigator.onLine) return;
       sync.current();
       if (++polls >= MAX_POLLS) clearInterval(id);
     }, POLL_MS);
@@ -604,14 +589,7 @@ export function HomeShell() {
       <header className="home-head">
         <span className="home-date">{today}</span>
         {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
-        <HeaderMenu
-          onBusy={setLeaving}
-          onFailed={() => showNotice(copy.logoutFailed)}
-          onPasskey={() => void registerFaceId()}
-          push={push}
-          onNotify={() => void turnOnPush()}
-          onTestPush={() => void testPush()}
-        />
+        <HeaderMenu />
       </header>
 
       {notifyCard && !offer && <NotifyOffer busy={enabling} onYes={() => void turnOnPush()} onLater={notifyLater} />}
@@ -700,7 +678,7 @@ export function HomeShell() {
         />
       )}
 
-      <Composer onSaved={onSaved} onQueued={onQueued} onUnauthorized={toLogin} disabled={leaving} />
+      <Composer onSaved={onSaved} onQueued={onQueued} onUnauthorized={toLogin} />
     </main>
   );
 }
