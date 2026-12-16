@@ -61,7 +61,7 @@ test("ホーム：しきい値を超えて引っぱって離すと、一覧の�
   await page.evaluate(() => ((window as unknown as { __marker: number }).__marker = 1));
   await page.waitForLoadState("networkidle");
   const gets = countGets(page, "/api/memos");
-  await drag(page, 200, 160, 0, 120);
+  await drag(page, 200, 160, 0, 180);
   await expect.poll(() => gets.n).toBe(1);
   await expect(page.getByText("更新した", { exact: true })).toHaveCount(1); // the aria-live text
   await quiet(page);
@@ -74,7 +74,7 @@ test("ホーム：しきい値未満では取り直さない", async ({ page }) 
   await expect(page.locator(".composer")).toBeVisible();
   await page.waitForLoadState("networkidle");
   const gets = countGets(page, "/api/memos");
-  await drag(page, 200, 160, 0, 40);
+  await drag(page, 200, 160, 0, 80);
   await quiet(page);
   expect(gets.n).toBe(0);
 });
@@ -87,7 +87,7 @@ test("ホーム：詳細シートが開いているときは取り直さない",
   await expect(page.getByRole("dialog", { name: "メモの詳細" })).toBeVisible();
   await page.waitForLoadState("networkidle");
   const gets = countGets(page, "/api/memos");
-  await drag(page, 200, 20, 0, 140);
+  await drag(page, 200, 20, 0, 200);
   await quiet(page);
   expect(gets.n).toBe(0);
 });
@@ -112,7 +112,7 @@ test("終わったもの：引っぱると履歴の取り直しが1回走る", a
   await expect(page.getByRole("searchbox")).toBeVisible();
   await page.waitForLoadState("networkidle");
   const gets = countGets(page, "/api/history");
-  await drag(page, 200, 160, 0, 120);
+  await drag(page, 200, 160, 0, 180);
   await expect.poll(() => gets.n).toBe(1);
   await quiet(page);
   expect(gets.n).toBe(1);
@@ -146,7 +146,7 @@ test("ホーム：入力欄にフォーカスがありキーボードが出て�
   await page.locator(".composer-input").focus();
   await raiseKeyboard(page);
   const gets = countGets(page, "/api/memos");
-  await drag(page, 200, 160, 0, 120);
+  await drag(page, 200, 160, 0, 180);
   await quiet(page);
   expect(gets.n).toBe(0);
 
@@ -154,7 +154,7 @@ test("ホーム：入力欄にフォーカスがありキーボードが出て�
   await page.evaluate(() => {
     Object.defineProperty(window.visualViewport!, "height", { configurable: true, get: () => window.innerHeight });
   });
-  await drag(page, 200, 160, 0, 120);
+  await drag(page, 200, 160, 0, 180);
   await expect.poll(() => gets.n).toBe(1);
 });
 
@@ -164,7 +164,7 @@ test("ホーム：取り直しに失敗したら、上の印のところに「�
   await page.route("**/api/memos", (route) =>
     route.request().method() === "GET" ? route.fulfill({ status: 500, json: {} }) : route.continue(),
   );
-  await drag(page, 200, 160, 0, 120);
+  await drag(page, 200, 160, 0, 180);
   await expect(page.locator(".pull")).toContainText("うまくいかなかった");
   await expect(page.locator('[aria-live="polite"]')).toHaveText("うまくいかなかった");
   await expect(page.getByText("更新した", { exact: true })).toHaveCount(0);
@@ -176,7 +176,7 @@ test("終わったもの：取り直しに失敗したら、同じところに�
   await expect(page.getByRole("searchbox")).toBeVisible();
   await page.waitForLoadState("networkidle");
   await page.route("**/api/history*", (route) => route.fulfill({ status: 500, json: {} }));
-  await drag(page, 200, 160, 0, 120);
+  await drag(page, 200, 160, 0, 180);
   await expect(page.locator(".pull")).toContainText("うまくいかなかった");
 });
 
@@ -193,9 +193,112 @@ test("ホーム：同期の最中に引っぱると、その同期が終わる�
   });
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // starts a sync that is held
   await expect.poll(() => seen).toBe(1);
-  await drag(page, 200, 160, 0, 120);
+  await drag(page, 200, 160, 0, 180);
   await expect(page.locator(".pull")).toContainText("更新中");
   await expect(page.getByText("更新した", { exact: true })).toHaveCount(0);
   release();
   await expect(page.locator(".pull")).toContainText("うまくいかなかった");
+});
+
+/** Touches at (x, y) and hands back the finger, so a test can look at the page mid-drag. */
+async function finger(page: Page, x: number, y: number) {
+  const cdp: CDPSession = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  let at = y;
+  return {
+    async to(next: number) {
+      const from = at;
+      for (let i = 1; i <= 8; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: from + ((next - from) * i) / 8 }] });
+      at = next;
+    },
+    async up() {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await cdp.detach();
+    },
+  };
+}
+const top = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!.y;
+
+for (const { name, path, api, head } of [
+  { name: "ホーム", path: "/", api: "**/api/memos", head: ".home-head" },
+  { name: "終わったもの", path: "/history", api: "**/api/history*", head: ".history-head" },
+]) {
+  test(`${name}：画面ごと指について下がり、更新中は下がったまま待ち、終わると戻る`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.locator(head)).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route(api, async (route) => {
+      if (route.request().method() === "GET") await gate;
+      return route.continue();
+    });
+    const rest = await top(page, head);
+    const f = await finger(page, 200, 160);
+    await f.to(220);
+    const some = await top(page, head);
+    expect(some).toBeGreaterThan(rest + 15);
+    await expect(page.locator(".pull")).toHaveAttribute("data-phase", "pulling");
+    await f.to(340);
+    expect(await top(page, head)).toBeGreaterThan(some + 30);
+    await expect(page.locator(".pull")).toHaveAttribute("data-phase", "ready");
+    await f.up();
+
+    await expect(page.locator(".pull")).toHaveAttribute("data-phase", "refreshing");
+    await expect.poll(() => top(page, head)).toBe(rest + 56);
+    await expect(page.locator(".pull-ring")).toBeInViewport();
+    release();
+    await expect.poll(() => top(page, head)).toBe(rest);
+    await expect(page.locator(".pull")).toHaveAttribute("data-phase", "idle");
+    // At rest there is no transform (sticky and fixed children depend on it).
+    expect(await page.locator(".pull-page").evaluate((e) => getComputedStyle(e).transform)).toBe("none");
+  });
+}
+
+test("ホーム：引っぱっても下の入力欄は動かない。離す前に戻せば取り直さない", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".composer")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const gets = countGets(page, "/api/memos");
+  const composer = await top(page, ".composer");
+  const rest = await top(page, ".home-head");
+  const f = await finger(page, 200, 160);
+  await f.to(340);
+  expect(await top(page, ".composer")).toBe(composer);
+  await f.to(165);
+  await f.up();
+  await expect.poll(() => top(page, ".home-head")).toBe(rest);
+  await quiet(page);
+  expect(gets.n).toBe(0);
+});
+
+test("ホーム：すぐ返事が来ても、印が一瞬で消えない", async ({ page }) => {
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  await drag(page, 200, 160, 0, 180);
+  await quiet(page); // 400ms later the answer is long in
+  await expect(page.locator(".pull")).toHaveAttribute("data-phase", "refreshing");
+  await expect(page.locator(".pull")).toHaveAttribute("data-phase", "idle");
+});
+
+test("ホーム：メモの行の上から引っぱっても、詳細は開かない", async ({ page }) => {
+  await page.request.post("/api/memos", { data: { text: "牛乳を買う", source: "web", idempotencyKey: crypto.randomUUID() } });
+  await settled(page);
+  await page.goto("/");
+  const box = (await page.locator("[data-memo-row]").filter({ hasText: "牛乳を買う" }).boundingBox())!;
+  await page.waitForLoadState("networkidle");
+  const gets = countGets(page, "/api/memos");
+  await drag(page, 200, box.y + box.height / 2, 0, 180);
+  await expect.poll(() => gets.n).toBe(1);
+  await quiet(page);
+  await expect(page.getByRole("dialog", { name: "メモの詳細" })).toHaveCount(0);
+});
+
+test("動きを減らす設定では、印を回さず「更新中」の文字で知らせる", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  await drag(page, 200, 160, 0, 180);
+  await expect(page.locator(".pull-text")).toBeVisible();
+  await expect(page.locator(".pull-ring")).toBeHidden();
 });

@@ -12,8 +12,7 @@ import { copy, reasonCopy } from "@/copy/ja";
 import { UndoToast } from "@/home/UndoToast";
 import { enqueue, flush, pending, type OutboxOp } from "@/home/outbox";
 import { PERMANENT, requestOp } from "@/home/sendStatus";
-import { PullIndicator } from "@/home/PullIndicator";
-import { usePullToRefresh } from "@/home/usePullToRefresh";
+import { PullPage } from "@/home/PullPage";
 import { readHistoryCache, writeHistoryCache, type HistoryPage } from "./cache";
 import {
   byClosedDesc,
@@ -225,7 +224,6 @@ export function HistoryShell() {
   const sentinel = useRef<HTMLDivElement>(null);
   const cursorRef = useRef<string | null>(null);
   const keyRef = useRef({ kind, query });
-  const pulled = usePullToRefresh(() => refresh.current());
 
   useEffect(() => {
     itemsRef.current = items;
@@ -571,7 +569,7 @@ export function HistoryShell() {
 
   return (
     <main className="history">
-      <PullIndicator {...pulled} />
+      <PullPage refresh={() => refresh.current()}>
       <header className="history-head">
         <Link
           href="/"
@@ -816,6 +814,8 @@ export function HistoryShell() {
       {settled && !nextCursor && items && items.length > 0 && (
         <p className="hend">{copy.historyEnd}</p>
       )}
+
+      </PullPage>
 
       <div className="toasts toasts-history">
         {undo && (
