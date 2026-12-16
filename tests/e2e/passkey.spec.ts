@@ -90,7 +90,7 @@ test("設定の「ログイン」カードの「Face IDを登録」（パスキ�
   const card = page.getByRole("region", { name: "ログイン" });
   const rows = card.getByRole("button");
   await expect(rows.last()).toHaveText("Face IDを登録");
-  const keys = card.getByRole("button", { name: /^名前なし/ });
+  const keys = card.getByRole("button", { name: /^\d+\/\d+ 登録/ });
   await expect(rows).not.toHaveCount(0);
   const before = await keys.count(); // earlier tests of this file may have registered some already
   await rows.last().click();

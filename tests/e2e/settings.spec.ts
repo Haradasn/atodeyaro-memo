@@ -206,6 +206,10 @@ test("パスキー：0件は「まだ登録してない」。登録 → 一覧 �
   await expect(page.getByText("まだ登録してない")).toHaveCount(0);
   const [{ id }] = (await overview(page)).passkeys;
 
+  // open the screen again: the options fetched ahead now list this key as registered
+  const ahead = page.waitForResponse((r) => r.url().endsWith("/api/passkeys/register/options"));
+  await page.reload();
+  expect((await (await ahead).json()).excludeCredentials).toHaveLength(1);
   await keyRow.click();
   await page.getByRole("button", { name: "このFace IDを消す" }).click();
   const dialog = page.getByRole("alertdialog");
