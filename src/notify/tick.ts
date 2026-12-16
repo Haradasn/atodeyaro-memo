@@ -4,7 +4,7 @@ import { clarifications, memos, notifications, type NotificationKind, type Notif
 import { notifyCopy } from "@/copy/ja";
 import { listOpenMemos } from "@/memos/repo";
 import { reasonFor, rerankAll } from "@/ranking/rank";
-import { chooseReminders, dueSlot, remindAt, type ReminderCandidate } from "./plan";
+import { chooseReminders, dueSlot, nightOf, remindAt, type ReminderCandidate } from "./plan";
 import { hasSubscriptions, sendToAll, type PushMessage } from "./push";
 import { getSettings } from "./settings";
 import { atTokyo, tokyoDay } from "./time";
@@ -139,7 +139,7 @@ export async function runTick(db: Db, now: Date): Promise<TickResult> {
   // Night review.
   const night = dueSlot(now, s.nightTime);
   if (night) {
-    const id = await claim(db, { kind: "night", key: `night:${night.day}`, scheduledFor: night.at });
+    const id = await claim(db, { kind: "night", key: `night:${nightOf(night, s.nightTime)}`, scheduledFor: night.at });
     if (id) {
       const questions = await askableQuestions(db);
       const open = (await listOpenMemos(db)).length;

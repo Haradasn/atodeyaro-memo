@@ -23,15 +23,20 @@ test.beforeEach(async ({ page }) => {
   await resetMemos(page);
 });
 
-test("「…」メニューは 夜の総括 → 終わったもの → Face IDを登録 → 区切り線 → ログアウト の順", async ({ page }) => {
+test("「…」メニューは 夜の総括 → 終わったもの → 区切り線 → 設定 の順（通知・Face ID・ログアウトは設定へ移った）", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "メニュー" }).click();
-  // the 通知 item depends on the browser's push support and the server's keys: leave it out of the order check
-  const items = page.getByRole("menuitem").filter({ hasNotText: /通知/ });
-  await expect(items).toHaveText(["夜の総括", "終わったもの", "Face IDを登録", "ログアウト"]);
+  const items = page.getByRole("menuitem");
+  await expect(items).toHaveText(["夜の総括", "終わったもの", "設定"]);
   await expect(items.first()).toHaveAttribute("href", "/review");
   await expect(items.nth(1)).toHaveAttribute("href", "/history");
-  await expect(page.getByRole("menu").getByRole("separator")).toHaveCount(1);
+  await expect(items.nth(2)).toHaveAttribute("href", "/settings");
+  const sep = page.getByRole("menu").getByRole("separator");
+  await expect(sep).toHaveCount(1);
+  // the divider sits between 終わったもの and 設定
+  const y = async (l: ReturnType<typeof page.locator>) => (await l.boundingBox())!.y;
+  expect(await y(items.nth(1))).toBeLessThan(await y(sep));
+  expect(await y(sep)).toBeLessThan(await y(items.nth(2)));
 });
 
 test("空の状態は2行（いまは何もない／思いついたら下にどうぞ）", async ({ page }) => {

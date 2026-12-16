@@ -6,6 +6,7 @@ import { POST as registerOptions } from "@/app/api/passkeys/register/options/rou
 import { POST as registerVerify } from "@/app/api/passkeys/register/verify/route";
 import { POST as loginOptions } from "@/app/api/passkeys/login/options/route";
 import { POST as loginVerify } from "@/app/api/passkeys/login/verify/route";
+import { DELETE as deletePasskey } from "@/app/api/passkeys/[id]/route";
 import { passkeyEpochTag, signChallenge, signSession } from "@/lib/auth";
 import { addPasskey } from "@/passkeys/repo";
 
@@ -223,6 +224,26 @@ test("500（APP_ORIGIN なし）でもチャレンジ Cookie は消す", async (
   expect(res.status).toBe(500);
   expect(setCookies(res).join()).toContain("pk_chal=; HttpOnly; Secure; SameSite=Strict; Path=/api/passkeys; Max-Age=0");
   err.mockRestore();
+});
+
+// ---- deleting ---------------------------------------------------------------------------------
+test("消したパスキーではログインできない。消す前は入れる", async () => {
+  const c = makeCredential();
+  await store(c, 0);
+  const before = await loginChallenge();
+  expect((await loginVerify(req("/api/passkeys/login/verify", { cookie: before.cookie, body: assertion(c, before.challenge, 1) }))).status).toBe(200);
+
+  const del = await deletePasskey(
+    new Request(`${ORIGIN}/api/passkeys/${encodeURIComponent(c.id)}`, { method: "DELETE", headers: { cookie: sessionCookie() } }),
+    { params: Promise.resolve({ id: c.id }) },
+  );
+  expect(del.status).toBe(200);
+  expect(await (await getDb()).select().from(passkeys)).toHaveLength(0);
+
+  const after = await loginChallenge();
+  const res = await loginVerify(req("/api/passkeys/login/verify", { cookie: after.cookie, body: assertion(c, after.challenge, 2) }));
+  expect(res.status).toBe(401);
+  expect(setCookies(res).join()).not.toContain("session=");
 });
 
 // ---- RP resolution --------------------------------------------------------------------------
