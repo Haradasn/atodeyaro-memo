@@ -36,6 +36,18 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+test("夜の時刻を0時台と23時台で入れ替えても、その晩の分を飛ばさず、2回も送らない", async () => {
+  await addMemo({ rawText: "a" });
+  await runTick(db, T("2026-12-14T00:00:00+09:00")); // creates the settings row
+  await db.update(settings).set({ nightTime: "00:00" });
+  expect((await runTick(db, T("2026-12-15T00:00:00+09:00"))).night).toBe(true); // closes the 14th
+  await db.update(settings).set({ nightTime: "23:00" });
+  expect((await runTick(db, T("2026-12-15T23:00:00+09:00"))).night).toBe(true); // the 15th has its own
+  await db.update(settings).set({ nightTime: "00:00" });
+  expect((await runTick(db, T("2026-12-16T00:00:00+09:00"))).night).toBe(false); // the 15th is already closed
+  expect((await runTick(db, T("2026-12-17T00:00:00+09:00"))).night).toBe(true);
+});
+
 test("CRON_SECRET が無い・違うと動かない", async () => {
   const call = (auth?: string) => GET(new Request("http://localhost/api/cron/tick", { headers: auth ? { authorization: auth } : {} }));
   expect((await call()).status).toBe(503);

@@ -115,7 +115,7 @@ export const notifications = pgTable("notifications", {
   id: uuid("id").primaryKey().defaultRandom(),
   kind: text("kind").$type<NotificationKind>().notNull(),
   memoId: uuid("memo_id").references(() => memos.id),
-  /** morning:YYYY-MM-DD, night:YYYY-MM-DD, reminder:<memoId>:<deadline ISO>, test:<uuid> */
+  /** morning:YYYY-MM-DD, night:YYYY-MM-DD (the evening it closes), reminder:<memoId>:<deadline ISO>, test:<uuid> */
   dedupeKey: text("dedupe_key").notNull().unique(),
   status: text("status").$type<NotificationStatus>().notNull().default("sending"),
   scheduledFor: timestamp("scheduled_for", { withTimezone: true }).notNull(),

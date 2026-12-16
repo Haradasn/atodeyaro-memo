@@ -23,6 +23,14 @@ export function dueSlot(now: Date, hm: string): Slot | null {
 }
 
 /**
+ * The evening a night slot belongs to: a night time before noon (0:00, 1:30) closes the day before. Changing the
+ * time across midnight then neither skips an evening nor sends it twice.
+ */
+export function nightOf(slot: Slot, hm: string): string {
+  return hmMinutes(hm) < 12 * 60 ? addDays(slot.day, -1) : slot.day;
+}
+
+/**
  * When to remind about a memo: deadline minus max(1 day, effort × 16) × factor, at 12:00 (Tokyo) of that day.
  * Without an effort estimate an hour is assumed. A 15-minute call due Friday -> Thursday noon; 3 hours -> Wednesday noon.
  */

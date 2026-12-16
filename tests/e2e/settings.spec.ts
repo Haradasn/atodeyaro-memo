@@ -159,6 +159,19 @@ test.describe("通知の状態（この端末の購読を差し替えて確か�
     await expect(card.getByRole("button", { name: "オンにする" })).toHaveCount(0);
   });
 
+  test("サーバーに聞けないときは「鍵が入ってない」と言わない。503 のときだけそう言う", async ({ page }) => {
+    await fakePush(page, { subscribed: false, permission: "default" });
+    await page.route("**/api/push/key", (r) => r.abort());
+    await page.goto("/settings");
+    const card = page.getByRole("region", { name: "通知" });
+    await expect(card.getByText("つながったら確かめる")).toBeVisible();
+    await expect(card.getByText("サーバーに通知の鍵が入ってない")).toHaveCount(0);
+    await page.unroute("**/api/push/key");
+    await page.route("**/api/push/key", (r) => r.fulfill({ status: 503, json: { error: "unconfigured" } }));
+    await page.reload();
+    await expect(card.getByText("サーバーに通知の鍵が入ってない")).toBeVisible();
+  });
+
   test("オン：まだ届いた記録がなければそう書く", async ({ page }) => {
     await fakePush(page, { subscribed: true, permission: "granted" });
     await routes(page, null);
@@ -187,16 +200,16 @@ test("パスキー：0件は「まだ登録してない」。登録 → 一覧 �
 
   await page.getByRole("button", { name: "Face IDを登録" }).click();
   await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
-  const keyRow = page.getByRole("button", { name: /^名前なし/ });
+  const keyRow = page.getByRole("button", { name: /^\d+\/\d+ 登録/ });
   await expect(keyRow).toBeVisible();
-  await expect(keyRow).toContainText(/\d+\/\d+ 登録/);
+  await expect(keyRow).toContainText("まだ使ってない");
   await expect(page.getByText("まだ登録してない")).toHaveCount(0);
   const [{ id }] = (await overview(page)).passkeys;
 
   await keyRow.click();
   await page.getByRole("button", { name: "このFace IDを消す" }).click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("消すと、この Face ID では入れなくなる。パスワードでは入れる");
+  await expect(dialog).toContainText(/\d+\/\d+ に登録した Face ID を消す。パスワードでは入れる/);
   await dialog.getByRole("button", { name: "消さない" }).click();
   await expect(dialog).toHaveCount(0);
   expect((await overview(page)).passkeys).toHaveLength(1);
@@ -208,6 +221,63 @@ test("パスキー：0件は「まだ登録してない」。登録 → 一覧 �
   await expect(page.getByText("消した", { exact: true })).toBeVisible();
   await expect(page.getByText("まだ登録してない")).toBeVisible();
   expect((await overview(page)).passkeys).toEqual([]);
+  await expect(page.getByRole("button", { name: "Face IDを登録" })).toBeFocused();
+
+  // registering again must reach the server (the options fetched before the deletion still listed the old key)
+  await page.getByRole("button", { name: "Face IDを登録" }).click();
+  await expect(page.getByText("登録した。次からFace IDで入れる")).toBeVisible();
+  await expect.poll(async () => (await overview(page)).passkeys.length).toBe(1);
+});
+
+test("遅れて届いた古い読み込み結果で、保存した値が戻らない", async ({ page }) => {
+  await page.goto("/settings");
+  await expect(page.getByRole("button", { name: /^1日の上限 3回/ })).toBeVisible();
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  let first = true;
+  await page.route("**/api/settings", async (route) => {
+    if (route.request().method() !== "GET" || !first) return route.continue();
+    first = false;
+    const old = await route.fetch(); // what the server said before the change
+    await held;
+    await route.fulfill({ response: old });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /^1日の上限 3回/ }).click();
+  const saved = page.waitForResponse((r) => r.request().method() === "PATCH");
+  await page.getByRole("group", { name: "1日の上限" }).getByRole("button", { name: "5回" }).click();
+  await saved;
+  const again = page.waitForResponse((r) => r.url().endsWith("/api/settings") && r.request().method() === "GET" && !first);
+  release();
+  await again;
+  await page.waitForTimeout(300);
+  await expect(page.getByRole("button", { name: /^1日の上限 5回/ })).toBeVisible();
+  expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k)!).settings.dailyCap, CACHE)).toBe(5);
+});
+
+test("時刻を選んでいる途中（ピッカーを閉じる前）に、入力欄の値が勝手に動かない", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByRole("button", { name: /^朝 / }).click();
+  const input = page.getByLabel("朝の時刻");
+  await input.focus();
+  await input.fill("08:07");
+  await expect(page.getByRole("button", { name: /^朝 8:00/ })).toBeVisible(); // saved, rounded
+  await expect(input).toHaveValue("08:07");
+  await input.blur();
+  await expect(input).toHaveValue("08:00");
+});
+
+test("アプリが裏に回ったら、待たずに時刻を保存する", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByRole("button", { name: /^朝 / }).click();
+  await page.getByLabel("朝の時刻").fill("09:30");
+  const sent = page.waitForRequest((r) => r.method() === "PATCH", { timeout: 500 }); // sooner than the 700ms rest
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await sent;
+  await expect.poll(async () => (await overview(page)).settings.morningTime).toBe("09:30");
 });
 
 test("データ：ショートカットの最後、書き出し（ダウンロード）に秘密が入らない", async ({ page }) => {
@@ -305,7 +375,7 @@ test("書き出しの処理中は「まとめてる…」、失敗したら「�
   await page.goto("/settings");
   await page.getByRole("button", { name: "データを書き出す" }).click();
   await expect(page.getByText("まとめてる…")).toBeVisible();
-  await expect(page.getByText("書き出せなかった。もう一度")).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "書き出せなかった。もう一度" })).toBeVisible();
   await expect(page.getByRole("button", { name: "データを書き出す" })).toBeEnabled();
 });
 
@@ -348,6 +418,7 @@ test.describe("ログアウト（設定の最下段）", () => {
     await expect(page.getByRole("button", { name: /^朝 7:30/ })).toBeVisible();
     expect(await page.evaluate((k) => localStorage.getItem(k), CACHE)).not.toBeNull();
     await page.evaluate((k) => localStorage.setItem(k, "[]"), OUTBOX); // an empty queue: nothing to confirm
+    await page.evaluate(() => localStorage.setItem("atodeyaro:history:v1", "[]")); // something to erase
     const box = (await page.getByRole("button", { name: "ログアウト", exact: true }).boundingBox())!;
     expect(box.height).toBeGreaterThanOrEqual(52);
     await page.getByRole("button", { name: "ログアウト", exact: true }).click();
@@ -383,6 +454,18 @@ test.describe("ログアウト（設定の最下段）", () => {
     expect(await outbox(page)).toContain("done");
     expect(await page.evaluate((k) => localStorage.getItem(k), CACHE)).not.toBeNull();
     await expect(page).toHaveURL(/\/settings$/);
+  });
+
+  test("つながっていれば、送れていない変更を先に送ってからログアウトする（確認は出ない）", async ({ page }) => {
+    await page.goto("/settings");
+    await expect(page.getByRole("button", { name: /^朝 7:30/ })).toBeVisible();
+    const text = `先に送る ${Date.now()}`;
+    await page.evaluate(([k, t]) => localStorage.setItem(k, JSON.stringify([{ kind: "create", text: t, idempotencyKey: crypto.randomUUID(), uid: crypto.randomUUID() }])), [OUTBOX, text]);
+    await page.getByRole("button", { name: "ログアウト", exact: true }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect((await page.request.post("/api/login", { data: { password: PASSWORD } })).ok()).toBe(true);
+    const { memos } = await (await page.request.get("/api/memos")).json();
+    expect(memos.map((m: { rawText: string }) => m.rawText)).toContain(text);
   });
 
   test("通信中の画面は操作できない。その間に積まれた変更は消さない", async ({ page }) => {

@@ -53,6 +53,7 @@ async function fetchOptions<T>(url: string): Promise<Cached<T>> {
 // the cookie from one and the options from the other.
 let loginPending: Promise<boolean> | null = null;
 let registerPending: Promise<void> | null = null;
+let registerEpoch = 0; // bumped when the registered passkeys changed: options asked for before that are useless
 let loginCeremony = false;
 /** A button-started sign-in is in progress: its options must not be swapped underneath it. */
 export const loginCeremonyActive = (): boolean => loginCeremony;
@@ -74,14 +75,26 @@ export const loginOptionsStale = (): boolean => !fresh(loginOpts);
 
 export function prefetchRegisterOptions(): Promise<void> {
   if (fresh(registerOpts)) return Promise.resolve();
+  const epoch = registerEpoch;
   registerPending ??= fetchOptions<PublicKeyCredentialCreationOptionsJSON>("/api/passkeys/register/options")
     .then((o) => {
-      registerOpts = o;
+      registerOpts = epoch === registerEpoch ? o : null;
     })
     .finally(() => {
       registerPending = null;
     });
   return registerPending;
+}
+
+/**
+ * After a passkey was deleted: the options held still list it as registered, and the device would answer
+ * "already registered" to a new registration that never reached the server. Drops them and asks again.
+ */
+export async function refreshRegisterOptions(): Promise<void> {
+  registerEpoch++;
+  registerOpts = null;
+  await registerPending; // one request at a time (see above)
+  await prefetchRegisterOptions();
 }
 
 function isNotAllowed(e: unknown): boolean {
@@ -146,6 +159,7 @@ export async function registerPasskey(): Promise<PasskeyResult> {
   const tapped = Date.now();
   if (!fresh(registerOpts)) {
     await prefetchRegisterOptions();
+    if (!registerOpts) await prefetchRegisterOptions(); // the first one was for an outdated list
     if (!registerOpts) return "failed";
   }
   const l = loaded ?? (await lib());

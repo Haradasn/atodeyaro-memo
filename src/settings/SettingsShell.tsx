@@ -7,7 +7,7 @@ import { isLoggingOut } from "@/home/logoutState";
 import { LogoutButton } from "@/home/Logout";
 import { PullPage } from "@/home/PullPage";
 import { enablePush, pushLastSuccess, pushState, sendTestPush, type PushState } from "@/notify/client";
-import { prefetchRegisterOptions, preloadPasskeyLib, registerPasskey } from "@/passkeys/client";
+import { prefetchRegisterOptions, preloadPasskeyLib, refreshRegisterOptions, registerPasskey } from "@/passkeys/client";
 import { usePasskeySupport } from "@/passkeys/support";
 import { readSettingsCache, writeSettingsCache, type SettingsData } from "./cache";
 import { dateTimeLabel, dayLabel, roundToQuarter, timeLabel } from "./format";
@@ -18,7 +18,7 @@ const TIME_SAVE_MS = 700; // a time picker fires on every wheel step: save once 
 const TOAST_MS = 2500;
 
 type TimeKey = "morningTime" | "nightTime";
-type Exporting = "idle" | "busy" | "failed" | "ready";
+type Exporting = "idle" | "busy" | "ready";
 
 /** Chevron + label + value: the same row as the memo sheet's property card. */
 function Head(props: { className?: string; label: React.ReactNode; value?: React.ReactNode; empty?: boolean; open: boolean; controls: string; onClick: () => void; disabled?: boolean }) {
@@ -62,6 +62,7 @@ export function SettingsShell() {
   const [push, setPush] = useState<PushState | null>(null);
   const [lastPush, setLastPush] = useState<string | null | undefined>(undefined);
   const [enabling, setEnabling] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [registering, setRegistering] = useState(false);
   const [ask, setAsk] = useState<PasskeyDTO | null>(null); // the passkey whose deletion is being confirmed
   const [exporting, setExporting] = useState<Exporting>("idle");
@@ -71,16 +72,18 @@ export function SettingsShell() {
 
   const server = useRef<SettingsData | null>(null); // the last confirmed copy (what the device cache holds)
   const inflight = useRef(0); // PATCHes not yet answered
+  const changes = useRef(0); // counts saves and deletions: an answer read before one is out of date
   const queue = useRef<Promise<void>>(Promise.resolve()); // PATCHes go one after another
   const settingsRef = useRef<SettingsDTO | null>(null);
   const timers = useRef<Partial<Record<TimeKey, ReturnType<typeof setTimeout>>>>({});
   const waiting = useRef<Partial<Record<TimeKey, string>>>({}); // typed times not yet saved
-  const commitRef = useRef<(key: TimeKey, raw: string) => void>(() => {});
+  const commitRef = useRef<(key: TimeKey, raw: string, picking?: boolean) => void>(() => {});
   const file = useRef<File | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const noticeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   const deleteBtn = useRef<HTMLButtonElement>(null);
+  const registerBtn = useRef<HTMLButtonElement>(null);
   const refocus = useRef(false);
 
   const toLogin = useCallback(() => window.location.replace("/login"), []);
@@ -122,24 +125,28 @@ export function SettingsShell() {
 
   const learnPush = useCallback(async () => {
     const st = await pushState();
-    setPush(st);
-    setLastPush(st === "on" ? await pushLastSuccess() : undefined);
+    setPush((cur) => (st === "unknown" && cur ? cur : st));
+    if (st !== "unknown") setLastPush(st === "on" ? await pushLastSuccess() : undefined);
   }, []);
 
   // 2. The server's answer; again when the device comes back online or the app returns to the foreground.
   const load = useCallback(async (): Promise<boolean> => {
     try {
-      const res = await fetch("/api/settings");
-      if (res.status === 401) {
-        toLogin();
+      for (;;) {
+        const before = changes.current;
+        const res = await fetch("/api/settings");
+        if (res.status === 401) {
+          toLogin();
+          return true;
+        }
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as SettingsData;
+        if (isLoggingOut()) return true;
+        if (before !== changes.current) continue; // something was changed meanwhile: this answer may predate it
+        setFailed(false);
+        adopt(body);
         return true;
       }
-      if (!res.ok) throw new Error(String(res.status));
-      const body = (await res.json()) as SettingsData;
-      if (isLoggingOut()) return true;
-      setFailed(false);
-      adopt(body);
-      return true;
     } catch {
       if (!server.current) setFailed(true); // with a copy on screen, being offline is normal
       return false;
@@ -174,11 +181,12 @@ export function SettingsShell() {
   function save(patch: Partial<SettingsDTO>) {
     setSettings((s) => s && { ...s, ...patch });
     inflight.current++;
+    changes.current++;
     queue.current = queue.current.then(async () => {
       let ok = false;
       let status = 0;
       try {
-        const res = await fetch("/api/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+        const res = await fetch("/api/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch), keepalive: true });
         status = res.status;
         if (res.ok && server.current) {
           const body = (await res.json()) as { settings: SettingsDTO };
@@ -190,26 +198,32 @@ export function SettingsShell() {
         /* offline: handled below */
       }
       inflight.current--;
+      changes.current++;
       if (status === 401) return toLogin();
       const confirmed = server.current?.settings;
       if (!confirmed) return;
       if (!ok) {
         const back = Object.fromEntries(Object.keys(patch).map((k) => [k, confirmed[k as keyof SettingsDTO]]));
         setSettings((s) => s && { ...s, ...back });
+        setDraft({}); // the input shows the value that is really set
         showNotice(status === 400 ? copy.settingsSameTime : copy.editFailed);
       }
       if (inflight.current === 0) setSettings(confirmed);
     });
   }
 
-  function commitTime(key: TimeKey, raw: string) {
+  /** `picking`: the picker may still be open, so the input keeps what was chosen instead of jumping to the rounded time. */
+  function commitTime(key: TimeKey, raw: string, picking = false) {
     clearTimeout(timers.current[key]);
     delete waiting.current[key];
-    setDraft((d) => ({ ...d, [key]: undefined }));
+    if (!picking) setDraft((d) => ({ ...d, [key]: undefined }));
     const cur = settingsRef.current;
     const rounded = roundToQuarter(raw);
     if (!cur || !rounded || rounded === cur[key]) return;
-    if (rounded === cur[key === "morningTime" ? "nightTime" : "morningTime"]) return showNotice(copy.settingsSameTime);
+    if (rounded === cur[key === "morningTime" ? "nightTime" : "morningTime"]) {
+      setDraft((d) => ({ ...d, [key]: undefined }));
+      return showNotice(copy.settingsSameTime);
+    }
     save({ [key]: rounded });
   }
   useEffect(() => {
@@ -220,18 +234,23 @@ export function SettingsShell() {
     setDraft((d) => ({ ...d, [key]: raw }));
     waiting.current[key] = raw;
     clearTimeout(timers.current[key]);
-    timers.current[key] = setTimeout(() => commitRef.current(key, raw), TIME_SAVE_MS);
+    timers.current[key] = setTimeout(() => commitRef.current(key, raw, true), TIME_SAVE_MS);
   }
 
-  // Leaving the page with a time still typed: save it rather than lose it.
+  // Leaving the page, or the app going to the background (iOS may end it there), with a time still typed:
+  // save it rather than lose it.
   useEffect(() => {
     const pendingTimes = waiting.current;
-    const pendingTimers = timers.current;
-    return () => {
+    const commitAll = () => {
       for (const key of ["morningTime", "nightTime"] as const) {
-        clearTimeout(pendingTimers[key]);
         if (pendingTimes[key] !== undefined) commitRef.current(key, pendingTimes[key]!);
       }
+    };
+    const onHidden = () => document.visibilityState === "hidden" && commitAll();
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", onHidden);
+      commitAll();
       clearTimeout(savedTimer.current);
       clearTimeout(noticeTimer.current);
     };
@@ -253,7 +272,9 @@ export function SettingsShell() {
   }
 
   async function testPush() {
+    setTesting(true);
     const n = await sendTestPush();
+    setTesting(false);
     if (n === null) showNotice(copy.actionFailed);
     else if (n === 0) {
       setPush("off");
@@ -296,7 +317,10 @@ export function SettingsShell() {
     } catch {
       return showNotice(copy.actionFailed);
     }
+    changes.current++;
+    void refreshRegisterOptions();
     setOpen(null);
+    registerBtn.current?.focus(); // the row that had the focus is gone
     if (server.current) adopt({ ...server.current, passkeys: server.current.passkeys.filter((k) => k.id !== p.id) });
     flash(copy.passkeyDeleted);
   }
@@ -340,13 +364,17 @@ export function SettingsShell() {
       if (!res.ok) throw new Error(String(res.status));
       f = new File([await res.blob()], filenameOf(res), { type: "application/json" });
     } catch {
-      return setExporting("failed");
+      setExporting("idle");
+      return showNotice(copy.exportFailed);
     }
     await handOver(f, false);
   }
 
   // ---- render ----
-  const toggle = (key: string) => setOpen((o) => (o === key ? null : key));
+  const toggle = (key: string) => {
+    setDraft({}); // a picker that closes without a blur must not leave its value behind
+    setOpen((o) => (o === key ? null : key));
+  };
   const timeRow = (key: TimeKey, label: string, aria: string) => {
     const id = `set-${key}`;
     return (
@@ -378,6 +406,7 @@ export function SettingsShell() {
       : push === "denied" ? copy.notifyDenied
       : push === "install" ? copy.notifyInstall
       : push === "unconfigured" ? copy.notifyUnconfigured
+      : push === "unknown" ? copy.notifyStateUnknown
       : copy.notifyUnsupported;
     const sub = push === "on" && lastPush !== undefined ? (lastPush ? copy.notifyLast(dateTimeLabel(lastPush)) : copy.notifyNever) : null;
     return (
@@ -387,7 +416,7 @@ export function SettingsShell() {
           {sub && <p className="set-note">{sub}</p>}
         </div>
         {push === "on" && (
-          <button type="button" className="prop-text-btn" onClick={() => void testPush()}>
+          <button type="button" className="prop-text-btn" disabled={testing} onClick={() => void testPush()}>
             {copy.notifyTest}
           </button>
         )}
@@ -400,7 +429,7 @@ export function SettingsShell() {
     );
   };
 
-  const exportLabel = exporting === "ready" ? copy.exportReady : copy.exportData;
+  const exportLabel = exporting === "ready" ? copy.exportReady : exporting === "busy" ? copy.exportBusy : copy.exportData;
 
   return (
     <main className="history settings">
@@ -485,8 +514,8 @@ export function SettingsShell() {
                         className="set-key"
                         label={
                           <>
-                            <span className="set-key-name">{p.name || copy.passkeyNoName}</span>
-                            <span className="set-key-meta">{copy.passkeyMeta(dayLabel(p.createdAt), p.lastUsedAt ? dayLabel(p.lastUsedAt) : null)}</span>
+                            <span className="set-key-name">{copy.passkeyCreated(dayLabel(p.createdAt))}</span>
+                            <span className="set-key-meta">{copy.passkeyLastUsed(p.lastUsedAt ? dayLabel(p.lastUsedAt) : null)}</span>
                           </>
                         }
                         open={open === key}
@@ -505,7 +534,7 @@ export function SettingsShell() {
                 })}
                 {passkeys && (
                   <div className="prop-row">
-                    <button type="button" className="prop-head set-action" disabled={registering} onClick={() => void registerFaceId()}>
+                    <button type="button" ref={registerBtn} className="prop-head set-action" disabled={registering} onClick={() => void registerFaceId()}>
                       <span className="prop-label set-action-label">{copy.passkeyRegister}</span>
                     </button>
                   </div>
@@ -529,8 +558,6 @@ export function SettingsShell() {
                 <div className="prop-row">
                   <button type="button" className="prop-head set-action" disabled={exporting === "busy"} onClick={() => void exportData()}>
                     <span className="prop-label set-action-label">{exportLabel}</span>
-                    {exporting === "busy" && <span className="prop-value" data-empty>{copy.exportBusy}</span>}
-                    {exporting === "failed" && <span className="prop-value" data-empty>{copy.exportFailed}</span>}
                   </button>
                 </div>
               </div>
@@ -555,7 +582,7 @@ export function SettingsShell() {
           }}
         >
           <p id="set-delete-ask" className="dialog-text">
-            {copy.passkeyDeleteAsk}
+            {copy.passkeyDeleteAsk(dayLabel(ask.createdAt))}
           </p>
           <div className="dialog-actions">
             <button

@@ -7,8 +7,9 @@
  * - unconfigured: the server has no push keys
  * - denied: the user turned notifications off for the app (only the Settings app can undo it)
  * - off / on: whether this device has a subscription
+ * - unknown: the server could not be asked (offline, an error), and the device alone cannot tell
  */
-export type PushState = "unsupported" | "install" | "unconfigured" | "denied" | "off" | "on";
+export type PushState = "unsupported" | "install" | "unconfigured" | "denied" | "off" | "on" | "unknown";
 
 let publicKey: string | null = null;
 
@@ -20,15 +21,17 @@ function standalone(): boolean {
   return window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 }
 
-async function fetchKey(): Promise<string | null> {
-  if (publicKey) return publicKey;
+/** Only a 503 means the server has no keys; anything else that fails is "could not ask". */
+async function fetchKey(): Promise<{ key: string } | "unconfigured" | "unknown"> {
+  if (publicKey) return { key: publicKey };
   try {
     const res = await fetch("/api/push/key");
-    if (!res.ok) return null;
+    if (res.status === 503) return "unconfigured";
+    if (!res.ok) return "unknown";
     publicKey = ((await res.json()) as { publicKey: string }).publicKey;
-    return publicKey;
+    return { key: publicKey };
   } catch {
-    return null;
+    return "unknown";
   }
 }
 
@@ -55,8 +58,10 @@ export async function pushState(): Promise<PushState> {
     return isAppleMobile() && !standalone() ? "install" : "unsupported";
   }
   if (Notification.permission === "denied") return "denied";
-  if (!(await fetchKey())) return "unconfigured";
+  const key = await fetchKey();
+  if (key === "unconfigured") return "unconfigured";
   const sub = Notification.permission === "granted" ? await currentSubscription() : null;
+  if (key === "unknown") return sub ? "on" : "unknown";
   if (sub) void saveOnServer(sub); // the server may have dropped it after failures: register it again quietly
   return sub ? "on" : "off";
 }
@@ -75,10 +80,10 @@ export async function enablePush(): Promise<"on" | "denied" | "failed"> {
     const permission = await Notification.requestPermission();
     if (permission !== "granted") return permission === "denied" ? "denied" : "failed";
     const key = await fetchKey();
-    if (!key) return "failed";
+    if (typeof key === "string") return "failed";
     await navigator.serviceWorker.register("/sw.js", { scope: "/" });
     const reg = await navigator.serviceWorker.ready;
-    const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
+    const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key.key) }));
     return (await saveOnServer(sub)) ? "on" : "failed";
   } catch {
     return "failed";

@@ -6,9 +6,11 @@ import { clearHistoryCache } from "@/history/cache";
 import { clearSettingsCache } from "@/settings/cache";
 import { clearCachedList } from "./cache";
 import { setLoggingOut } from "./logoutState";
-import { clearOutbox, pending, type OutboxOp } from "./outbox";
+import { clearOutbox, flush, pending, type OutboxOp } from "./outbox";
+import { requestOp } from "./sendStatus";
 
 const LOGOUT_TIMEOUT_MS = 8000;
+const SEND_FIRST_MS = 4000; // how long logout waits for unsent changes to go out before asking about them
 const opKey = (o: OutboxOp) => o.uid ?? JSON.stringify(o);
 
 type Props = {
@@ -80,7 +82,16 @@ export function LogoutButton({ onFailed, onBusy, className }: Props) {
     window.location.replace("/login");
   }
 
-  function start() {
+  /** The home screen resends when it is open; here nothing does, so try once before saying changes would be lost. */
+  async function sendFirst() {
+    if (pending().length === 0 || !navigator.onLine) return;
+    setBusy(true);
+    await Promise.race([flush(async (op) => (await requestOp(op)).ok), new Promise((r) => setTimeout(r, SEND_FIRST_MS))]);
+    setBusy(false);
+  }
+
+  async function start() {
+    await sendFirst();
     const n = pending().length;
     if (n > 0) setUnsent(n);
     else void logout();
@@ -95,7 +106,7 @@ export function LogoutButton({ onFailed, onBusy, className }: Props) {
 
   return (
     <>
-      <button type="button" ref={trigger} className={className} disabled={busy} onClick={start}>
+      <button type="button" ref={trigger} className={className} disabled={busy} onClick={() => void start()}>
         {copy.logout}
       </button>
       {busy && !confirming && <div className="menu-catcher menu-busy" aria-hidden="true" />}

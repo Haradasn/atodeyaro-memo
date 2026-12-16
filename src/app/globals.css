@@ -2104,3 +2104,8 @@ body:has(.review) {
 .set-skel + .set-skel {
   border-top: 1px solid var(--line);
 }
+
+/* First load failed: the retry must not sit right on top of the logout row */
+.settings .hmore-wrap {
+  margin-bottom: 24px;
+}
