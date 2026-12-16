@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { createTestDb, setDbForTests, type Db } from "@/db/client";
-import { clarifications, memos, notifications, pushSubscriptions } from "@/db/schema";
+import { clarifications, memos, notifications, pushSubscriptions, settings } from "@/db/schema";
 import { setPushSenderForTests, type PushMessage } from "@/notify/push";
 import { runTick } from "@/notify/tick";
 import { GET } from "@/app/api/cron/tick/route";
@@ -118,4 +118,21 @@ test("夜23時に夜の総括。質問の数を本文に入れ、押すと /revi
   expect(sent[1].body).not.toContain("質問");
   const rows = await db.select().from(notifications).where(eq(notifications.kind, "night"));
   expect(rows).toHaveLength(2);
+});
+
+test("時刻を変えても、その日に送った朝・夜の通知は二度送らない。次の日から新しい時刻で送る", async () => {
+  await addMemo({ rawText: "a" });
+  await runTick(db, T("2026-12-14T07:30:00+09:00"));
+  await runTick(db, T("2026-12-14T23:00:00+09:00"));
+  expect(sent).toHaveLength(2);
+  // later the same day, both times are moved to a moment that is still in the catch-up window
+  await db.update(settings).set({ morningTime: "08:00", nightTime: "23:30" });
+  expect((await runTick(db, T("2026-12-14T08:00:00+09:00"))).morning).toBe(false);
+  expect((await runTick(db, T("2026-12-14T23:30:00+09:00"))).night).toBe(false);
+  expect((await runTick(db, T("2026-12-15T00:15:00+09:00"))).night).toBe(false); // yesterday's night slot, also already sent
+  expect(sent).toHaveLength(2);
+  expect((await runTick(db, T("2026-12-15T07:30:00+09:00"))).morning).toBe(false); // the old time is no longer a slot
+  expect((await runTick(db, T("2026-12-15T08:00:00+09:00"))).morning).toBe(true);
+  expect((await runTick(db, T("2026-12-15T23:30:00+09:00"))).night).toBe(true);
+  expect(sent).toHaveLength(4);
 });
