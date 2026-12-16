@@ -1,7 +1,29 @@
 # あとでやろメモ
 
+[![test](https://github.com/Haradasn/atodeyaro-memo/actions/workflows/test.yml/badge.svg)](https://github.com/Haradasn/atodeyaro-memo/actions/workflows/test.yml)
+
 思いついたことを音声や文字で素早く書き留め、あとで見返して片づけるための個人用のメモ・ToDo アプリです。
 Next.js の PWA として動き、iPhone のショートカットから音声を送って保存します。
+
+<img src="docs/images/home.png" alt="優先順に並んだメモの一覧。上位3つが「今日の3つ」として表示される" width="360">
+
+（画面の内容は架空のものです）
+
+## 解決したいこと
+
+- **「このメモなんだっけ？」をなくす**: 「あれ」「例の件」のようなメモを、AIが意味の通るタイトルに直します。分からないところは夜の総括で質問します。
+- **何から手を付けるか迷わない**: 締め切りと作業量をもとに並べ、そう並べた理由も1行で見せます。順番は手で直せます。
+- **入力の手間を増やさない**: 入力するときに分類や期限を選ばせません。整理は保存したあとにAIが行います。
+
+背景と設計の判断は[設計書](docs/superpowers/specs/2026-12-13-atodeyaro-memo-design.md)と、[Qiitaの記事](https://qiita.com/Haradasn/items/9f4a50947a0fbe0a7eaa)に書いています。
+
+## 技術
+
+Next.js / React / TypeScript / Postgres（Neon）+ Drizzle ORM / Claude API / Web Push / パスキー（WebAuthn）/ Vitest・Playwright
+
+- **保存とAIの整理を分離**: 保存はAIを待ちません。AIが失敗してもメモは残ります。
+- **二重登録の防止**: 通信が切れて再送しても、同じキーのメモは1件だけになります。
+- **テスト**: 単体テストはメモリ上のPostgres（PGlite）で動き、外部のDBやAPIキーは要りません。
 
 ## デプロイ
 
@@ -105,3 +127,7 @@ iPhone のショートカットから音声を送る手順は [docs/shortcut.md]
 | `npm run e2e` | ブラウザでのテスト |
 | `npm run db:generate` | マイグレーションの生成 |
 | `npm run db:migrate` | マイグレーションの適用 |
+
+## ライセンス
+
+[MIT](LICENSE)
