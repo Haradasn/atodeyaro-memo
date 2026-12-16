@@ -18,7 +18,13 @@ const fakeOrg = (o: Partial<Organized> = {}): Organizer => async () => out(o);
 const boom: Organizer = async () => {
   throw new Error("api down");
 };
-const mk = async (text = "資料まとめる") => (await createMemo(db, { text, source: "web" })).memo;
+/** Memos are written "now", a millisecond apart: the real clock would put them after the fixed deadlines. */
+let made = 0;
+const mk = async (text = "資料まとめる") => {
+  const { memo } = await createMemo(db, { text, source: "web" });
+  await db.update(memos).set({ createdAt: new Date(now.getTime() + made++) }).where(eq(memos.id, memo.id));
+  return memo;
+};
 const row = async (id: string) => (await db.select().from(memos).where(eq(memos.id, id)))[0];
 
 test("成功で各列が埋まり done、締め切りは東京23:59、理由が付く", async () => {

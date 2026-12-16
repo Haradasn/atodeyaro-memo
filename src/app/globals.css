@@ -92,27 +92,73 @@ button {
   white-space: nowrap;
 }
 
+/* Pull to refresh: .pull-page slides down and uncovers .pull (offsets are set by usePullToRefresh). */
 .pull {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 8px);
+  top: env(safe-area-inset-top);
   left: 0;
   right: 0;
-  z-index: 5;
+  z-index: 1;
   display: flex;
   justify-content: center;
+  align-items: center;
+  gap: 8px;
+  height: 56px; /* PULL_HOLD */
+  opacity: 0;
   pointer-events: none;
-  color: var(--action);
+  color: var(--text-sub);
   font-size: 14px;
   font-weight: 600;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .pull {
-    transition: none !important;
+.pull-slide {
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pull-ring {
+  transform: rotate(-90deg);
+}
+
+.pull-ring circle {
+  fill: transparent;
+  stroke: var(--action);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dashoffset: calc(var(--len) * (1 - var(--pull, 0)));
+  transition: fill 0.12s;
+}
+
+.pull[data-phase="ready"] .pull-ring circle {
+  fill: var(--action);
+}
+
+.pull[data-phase="refreshing"] .pull-ring {
+  animation: pull-turn 0.8s linear infinite;
+}
+
+.pull[data-phase="refreshing"] .pull-ring circle {
+  stroke-dashoffset: calc(var(--len) * 0.28);
+}
+
+@keyframes pull-turn {
+  from {
+    transform: rotate(-90deg);
   }
 
-  .pull-ring {
-    display: none; /* no drawn mark: only the 「更新中」 text */
+  to {
+    transform: rotate(270deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pull-slide {
+    transition: none;
+  }
+
+  .pull[data-phase="refreshing"] .pull-ring {
+    display: none; /* nothing turns: the 「更新中」 text says it */
   }
 }
 

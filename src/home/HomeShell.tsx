@@ -11,8 +11,7 @@ import { HeaderMenu } from "./HeaderMenu";
 import { MemoRow } from "./MemoRow";
 import { MemoSheet } from "./MemoSheet";
 import { PasskeyOffer } from "./PasskeyOffer";
-import { PullIndicator } from "./PullIndicator";
-import { usePullToRefresh } from "./usePullToRefresh";
+import { PullPage } from "./PullPage";
 import { NotifyOffer } from "./NotifyOffer";
 import { enablePush, NOTIFY_LATER, pushState, sendTestPush, type PushState } from "@/notify/client";
 import { applyPending, enqueue, flush, pending, PENDING_PREFIX, removeOp, type OutboxOp } from "./outbox";
@@ -320,8 +319,6 @@ export function HomeShell() {
     [],
   );
 
-  const pulled = usePullToRefresh(() => sync.current());
-
   const flash = useCallback((text: string) => {
     setSaved(text);
     clearTimeout(savedTimer.current);
@@ -603,7 +600,7 @@ export function HomeShell() {
 
   return (
     <main className="home" style={{ "--kb-lift": `${lift.toasts}px`, "--composer-lift": `${lift.composer}px` } as React.CSSProperties}>
-      <PullIndicator {...pulled} />
+      <PullPage refresh={() => sync.current()}>
       <header className="home-head">
         <span className="home-date">{today}</span>
         {base && shown && shown.length > 0 && <span className="meta">{copy.remaining(shown.length)}</span>}
@@ -671,6 +668,8 @@ export function HomeShell() {
               {!collapsed.has(g.name) && <ul className="list">{g.items.map((m) => row(m))}</ul>}
             </section>
           ))}
+
+      </PullPage>
 
       <div className="toasts">
         {saved && (
