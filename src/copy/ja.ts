@@ -47,6 +47,8 @@ export const copy = {
   dropped: "やらないことにした",
   send: "送信",
   sendFailed: "送れなかった。もう一度やってみて",
+  charsLeft: (n: number) => `残り${n.toLocaleString("ja-JP")}文字`,
+  charsOver: (n: number) => `${n.toLocaleString("ja-JP")}文字オーバー`,
   sendTooLong: "長すぎて送れない。短くして",
   createDiscarded: "送れなかったメモがあった",
   actionFailed: "うまくいかなかった",

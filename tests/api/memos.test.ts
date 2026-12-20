@@ -59,9 +59,9 @@ test("空白だけは 400", async () => {
   expect(await res.json()).toEqual({ error: "invalid" });
 });
 
-test("4001文字は 400、4000文字は 201", async () => {
-  expect((await post({ text: "a".repeat(4001) })).status).toBe(400);
-  expect((await post({ text: "a".repeat(4000) })).status).toBe(201);
+test("10001文字は 400、10000文字は 201", async () => {
+  expect((await post({ text: "a".repeat(10001) })).status).toBe(400);
+  expect((await post({ text: "a".repeat(10000) })).status).toBe(201);
 });
 
 test("壊れた JSON は 400", async () => {

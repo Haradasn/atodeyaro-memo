@@ -72,11 +72,11 @@ test("同じキーの再送は 200 で今の状態を返し、二重に挿入も
   expect(r.organizeRequestedAt?.getTime()).toBe(after1.organizeRequestedAt?.getTime());
 });
 
-test("検証：空白・4001字・キー無し・長すぎるキーは 400、401、404", async () => {
+test("検証：空白・10001字・キー無し・長すぎるキーは 400、401、404", async () => {
   const id = await create();
   expect((await note(id, { text: "   ", idempotencyKey: "k" })).status).toBe(400);
-  expect((await note(id, { text: "あ".repeat(4001), idempotencyKey: "k" })).status).toBe(400);
-  expect((await note(id, { text: "あ".repeat(4000), idempotencyKey: "k4000" })).status).toBe(201);
+  expect((await note(id, { text: "あ".repeat(10001), idempotencyKey: "k" })).status).toBe(400);
+  expect((await note(id, { text: "あ".repeat(10000), idempotencyKey: "k10000" })).status).toBe(201);
   expect((await note(id, { text: "x" })).status).toBe(400);
   expect((await note(id, { text: "x", idempotencyKey: "k".repeat(101) })).status).toBe(400);
   const un = await note(id, { text: "x", idempotencyKey: "k" }, {});

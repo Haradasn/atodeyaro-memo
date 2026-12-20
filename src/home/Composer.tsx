@@ -2,10 +2,11 @@
 
 import { useRef, useState } from "react";
 import { copy } from "@/copy/ja";
+import { MEMO_TEXT_MAX } from "@/memos/limits";
 import type { MemoDTO } from "@/memos/repo";
+import { CharsLeft } from "./CharsLeft";
 import type { OutboxOp } from "./outbox";
 
-const MAX_LENGTH = 4000;
 const SEND_TIMEOUT_MS = 8000; // after this the memo goes to the device queue (same key) instead of hanging
 
 type Props = {
@@ -24,10 +25,12 @@ export function Composer({ onSaved, onQueued, onUnauthorized, disabled = false }
   // One key per attempt at one text: a retry of the same text is deduplicated server-side.
   const attempt = useRef<{ text: string; key: string } | null>(null);
 
+  const tooLong = text.trim().length > MEMO_TEXT_MAX;
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const value = text.trim();
-    if (!value || busy) return;
+    if (!value || busy || tooLong) return;
     if (attempt.current?.text !== value) attempt.current = { text: value, key: crypto.randomUUID() };
     const key = attempt.current.key;
     setBusy(true);
@@ -76,14 +79,14 @@ export function Composer({ onSaved, onQueued, onUnauthorized, disabled = false }
         autoComplete="off"
         aria-label={copy.composerPlaceholder}
         placeholder={copy.composerPlaceholder}
-        maxLength={MAX_LENGTH}
         disabled={disabled}
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <button type="submit" className="composer-send" aria-label={copy.send} disabled={disabled || busy || text.trim() === ""}>
+      <button type="submit" className="composer-send" aria-label={copy.send} disabled={disabled || busy || tooLong || text.trim() === ""}>
         ↑
       </button>
+      {text.trim() !== "" && <CharsLeft text={text} max={MEMO_TEXT_MAX} />}
       {failed && (
         <p className="composer-error meta" role="alert">
           {failed}
