@@ -302,11 +302,12 @@ test("Enter は改行で、送るのはボタンだけ。入力欄は伸びる",
   expect((await input(page).boundingBox())!.height).toBeLessThanOrEqual(140);
 });
 
-test("4000字を超えたら送らず「長すぎて送れない。分けて送って」", async ({ page }) => {
+test("10000字を超えたら送らず「長すぎて送れない。分けて送って」", async ({ page }) => {
   await seed(page, "長すぎるメモ");
   await openSheet(page, "長すぎるメモ");
-  await input(page).fill("あ".repeat(4001));
+  await input(page).fill("あ".repeat(10001));
+  await expect(sheet(page).getByText("1文字オーバー")).toBeVisible();
   await sheet(page).getByRole("button", { name: "送る" }).click();
   await expect(stateLine(page)).toHaveText("長すぎて送れない。分けて送って");
-  await expect(input(page)).toHaveValue("あ".repeat(4001));
+  await expect(input(page)).toHaveValue("あ".repeat(10001));
 });

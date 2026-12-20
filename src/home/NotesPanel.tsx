@@ -3,11 +3,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
 import type { EditableField } from "@/db/schema";
+import { NOTE_TEXT_MAX } from "@/memos/limits";
 import type { MemoDTO } from "@/memos/repo";
 import type { NoteDTO } from "@/notes/repo";
+import { CharsLeft } from "./CharsLeft";
 import { formatMemoTime } from "./time";
 
-const NOTE_MAX = 4000;
 const POLL_MS = 1500;
 const POLL_MAX_MS = 20_000;
 const SAME_MS = 4000;
@@ -260,7 +261,7 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
   async function submit() {
     const body = text.trim();
     if (!body || phase.kind === "sending") return;
-    if (body.length > NOTE_MAX) {
+    if (body.length > NOTE_TEXT_MAX) {
       setPhase({ kind: "error", message: copy.noteTooLong });
       return;
     }
@@ -381,6 +382,8 @@ export function NotesPanel({ memo, watchToken, onUpdated, onUnauthorized, releas
           </button>
         )}
       </div>
+
+      {text.trim() !== "" && <CharsLeft text={text} max={NOTE_TEXT_MAX} />}
 
       <p className="notes-state" data-note-state aria-live="polite">
         {phase.kind === "organizing" && <span className="notes-ai">{copy.reorganizing}</span>}

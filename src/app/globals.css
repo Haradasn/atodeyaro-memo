@@ -268,6 +268,17 @@ button {
   overflow-wrap: anywhere;
 }
 
+/* Lists show two lines of a title at most; a tap shows all of it (the sheet, or the opened history row). */
+.row-title,
+.row-small-title,
+.hrow-main[aria-expanded="false"] .hrow-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
 .row-main {
   flex: 1;
   min-width: 0;
@@ -472,6 +483,18 @@ button {
 
 .composer-send:disabled {
   opacity: 0.4;
+}
+
+.chars-left {
+  flex-basis: 100%;
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-sub);
+}
+
+.chars-over {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .composer-error {
@@ -742,16 +765,42 @@ button {
   padding: 4px 16px 16px;
 }
 
-.sheet-title {
+/* The title grows with its text: an invisible copy in the same grid cell sets the height. */
+.sheet-title-grow {
+  display: grid;
+}
+
+.sheet-title-grow::after {
+  content: attr(data-value) " ";
+  visibility: hidden;
+}
+
+.sheet-title,
+.sheet-title-grow::after {
+  grid-area: 1 / 1;
   width: 100%;
+  min-width: 0;
   min-height: 44px;
-  padding: 0 8px;
+  max-height: 50vh;
+  padding: 6px 8px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sheet-title-grow::after {
+  border: 1px solid transparent;
+  overflow: hidden;
+}
+
+.sheet-title {
+  resize: none;
   border: 1px solid transparent;
   border-radius: 14px;
   background: transparent;
   color: var(--text);
-  font-size: 20px;
-  font-weight: 700;
 }
 
 .sheet-title:focus {
@@ -835,6 +884,14 @@ button {
   z-index: 1;
   margin-top: -8px;
   padding-right: 8px;
+  background: var(--bg);
+}
+
+.sheet-title-wrap .chars-left {
+  position: absolute;
+  top: 100%;
+  right: 8px;
+  z-index: 1;
   background: var(--bg);
 }
 
@@ -1798,6 +1855,7 @@ body:has(.review) {
 
 .review-form {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

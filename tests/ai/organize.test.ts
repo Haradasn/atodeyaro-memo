@@ -72,10 +72,16 @@ test("指示文に今日の日付と曜日（東京）が入る", () => {
   expect(buildUserPrompt(input)).toContain("今日の日付: 2026-12-13(日)");
 });
 
-test("長すぎるタイトルは40字に切り、範囲外の作業量は null にする（失敗にしない）", async () => {
-  const { client } = fake(reply({ content: [{ type: "text", text: JSON.stringify({ ...good, title: "あ".repeat(50), effortMinutes: 10081 }) }] as never }));
+test("40字を超えたタイトルも途中で切らずに残す", async () => {
+  const title = `${"あ".repeat(45)}を送る`;
+  const { client } = fake(reply({ content: [{ type: "text", text: JSON.stringify({ ...good, title }) }] as never }));
+  expect((await anthropicOrganizer({ client })!(input)).title).toBe(title);
+});
+
+test("200字を超えるタイトルは「…」を付けて200字に収め、範囲外の作業量は null にする（失敗にしない）", async () => {
+  const { client } = fake(reply({ content: [{ type: "text", text: JSON.stringify({ ...good, title: "あ".repeat(250), effortMinutes: 10081 }) }] as never }));
   const o = await anthropicOrganizer({ client })!(input);
-  expect(o.title).toBe("あ".repeat(40));
+  expect(o.title).toBe(`${"あ".repeat(199)}…`);
   expect(o.effortMinutes).toBeNull();
 });
 

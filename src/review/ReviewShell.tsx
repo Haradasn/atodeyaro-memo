@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { categoryOrder, copy } from "@/copy/ja";
+import { CharsLeft } from "@/home/CharsLeft";
+import { ANSWER_MAX } from "@/memos/limits";
 import type { MemoDTO } from "@/memos/repo";
 import type { ReviewData, ReviewQuestion } from "./repo";
 
@@ -168,20 +170,20 @@ export function ReviewShell() {
             className="review-form"
             onSubmit={(e) => {
               e.preventDefault();
-              void answer(step.q, text);
+              if (text.trim().length <= ANSWER_MAX) void answer(step.q, text);
             }}
           >
             <input
               className="review-input"
               value={text}
-              maxLength={200}
               placeholder={copy.reviewAnswerPlaceholder}
               aria-label={copy.reviewAnswerPlaceholder}
               onChange={(e) => setText(e.target.value)}
             />
-            <button type="submit" className="review-btn review-btn-main" disabled={busy || !text.trim()}>
+            <button type="submit" className="review-btn review-btn-main" disabled={busy || !text.trim() || text.trim().length > ANSWER_MAX}>
               {copy.reviewAnswer}
             </button>
+            {text.trim() !== "" && <CharsLeft text={text} max={ANSWER_MAX} />}
           </form>
           <button type="button" className="review-btn review-skip" disabled={busy} onClick={next}>
             {copy.reviewSkip}

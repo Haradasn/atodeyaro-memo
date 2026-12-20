@@ -136,10 +136,9 @@ test("最初の読み込みに失敗しても『いまは何もない』は出�
   await expect(page.getByText("復帰後に出る")).toBeVisible();
 });
 
-test("入力欄は4000字まで。400が返ったら長すぎる旨のメッセージを出す", async ({ page }) => {
+test("400が返ったら長すぎる旨のメッセージを出す", async ({ page }) => {
   await page.goto("/");
   const input = page.getByPlaceholder("メモする…");
-  await expect(input).toHaveAttribute("maxlength", "4000");
   await page.route("**/api/memos", (route) =>
     route.request().method() === "POST" ? route.fulfill({ status: 400, body: '{"error":"bad"}' }) : route.continue(),
   );

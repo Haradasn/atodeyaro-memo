@@ -2,14 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { copy } from "@/copy/ja";
+import { TITLE_MAX } from "@/memos/limits";
 import type { MemoDTO } from "@/memos/repo";
 import type { EditableField } from "@/db/schema";
+import { CharsLeft } from "./CharsLeft";
 import { NotesPanel } from "./NotesPanel";
 import { LeaveToAi, PropertyCard } from "./PropertyCard";
 import { formatMemoTime } from "./time";
 
 const CLOSE_DRAG_PX = 100;
-const TITLE_MAX = 200;
 
 type Props = {
   memo: MemoDTO;
@@ -114,12 +115,14 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
   };
   const move = (dir: "up" | "down") => send("/move", { method: "POST", body: { dir } });
 
-  const title = memo.title ?? memo.rawText;
+  const oneLine = (s: string) => s.replace(/\s*[\r\n]+\s*/g, " "); // the title wraps, but holds no line breaks
+  const title = oneLine(memo.title ?? memo.rawText);
 
   async function commitTitle() {
     if (draft === null) return;
     const next = draft.trim();
-    if (next && next !== title && next.length <= TITLE_MAX) await patch({ title: next });
+    if (next.length > TITLE_MAX) return; // not saved and not cut: the words stay, with the count next to them
+    if (next && next !== title) await patch({ title: next });
     // keep anything typed while the request was out
     setDraft((cur) => (cur === draft ? null : cur));
   }
@@ -175,29 +178,34 @@ export function MemoSheet({ memo, canUp, canDown, now, onClose, onLeave, onUpdat
 
         <div className="sheet-body" data-organizing={organizing || undefined}>
           <div className="sheet-title-wrap">
-            <input
-              className="sheet-title"
-              aria-label={copy.sheetTitle}
-              value={draft ?? title}
-              maxLength={TITLE_MAX}
-              data-ai={!memo.userEdited.includes("title") || undefined}
-              data-flash={flash.includes("title") || undefined}
-              enterKeyHint="done"
-              onChange={(e) => setDraft(e.target.value)}
-              onFocus={() => setTitleFocused(true)}
-              onBlur={() => {
-                setTitleFocused(false);
-                void commitTitle();
-              }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return; // an IME confirmation, not a save
-                if (e.key === "Enter") e.currentTarget.blur();
-                else if (e.key === "Escape" && draft !== null) {
-                  e.preventDefault(); // cancels the edit, not the sheet
-                  setDraft(null);
-                }
-              }}
-            />
+            <div className="sheet-title-grow" data-value={draft ?? title}>
+              <textarea
+                className="sheet-title"
+                rows={1}
+                aria-label={copy.sheetTitle}
+                value={draft ?? title}
+                data-ai={!memo.userEdited.includes("title") || undefined}
+                data-flash={flash.includes("title") || undefined}
+                enterKeyHint="done"
+                onChange={(e) => setDraft(oneLine(e.target.value))}
+                onFocus={() => setTitleFocused(true)}
+                onBlur={() => {
+                  setTitleFocused(false);
+                  void commitTitle();
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return; // an IME confirmation, not a save
+                  if (e.key === "Enter") {
+                    e.preventDefault(); // saves instead of breaking the line
+                    e.currentTarget.blur();
+                  } else if (e.key === "Escape" && draft !== null) {
+                    e.preventDefault(); // cancels the edit, not the sheet
+                    setDraft(null);
+                  }
+                }}
+              />
+            </div>
+            {draft !== null && <CharsLeft text={draft} max={TITLE_MAX} />}
             {titleFocused && memo.userEdited.includes("title") && (
               <LeaveToAi
                 field="title"

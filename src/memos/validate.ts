@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { MEMO_TEXT_MAX, NOTE_TEXT_MAX, TITLE_MAX } from "./limits";
 
 export const createMemoSchema = z.object({
-  text: z.string().trim().min(1).max(4000),
+  text: z.string().trim().min(1).max(MEMO_TEXT_MAX),
   source: z.enum(["shortcut", "web"]).default("web"),
   idempotencyKey: z.string().min(1).max(100).optional(),
 });
@@ -9,7 +10,7 @@ export const createMemoSchema = z.object({
 export const patchMemoSchema = z
   .object({
     status: z.enum(["open", "done", "dropped"]),
-    title: z.string().trim().min(1).max(200),
+    title: z.string().trim().min(1).max(TITLE_MAX),
     category: z.string().trim().min(1).max(20).nullable(),
     deadline: z.iso.datetime({ offset: true }).nullable(),
     effortMinutes: z.number().int().min(1).max(10080).nullable(),
@@ -21,7 +22,7 @@ export const patchMemoSchema = z
   .refine((v) => Object.entries(v).some(([k, x]) => k !== "closedAt" && x !== undefined));
 
 export const noteSchema = z.object({
-  text: z.string().trim().min(1).max(4000),
+  text: z.string().trim().min(1).max(NOTE_TEXT_MAX),
   idempotencyKey: z.string().min(1).max(100),
 });
 

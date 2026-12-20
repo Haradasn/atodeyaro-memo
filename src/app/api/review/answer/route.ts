@@ -2,9 +2,10 @@ import { z } from "zod";
 import { organizeAfterCreate, scheduleAfterResponse } from "@/ai/after-save";
 import { getDb } from "@/db/client";
 import { hasSession } from "@/lib/auth";
+import { ANSWER_MAX } from "@/memos/limits";
 import { answerQuestion } from "@/review/repo";
 
-const schema = z.object({ memoId: z.uuid(), answer: z.string().trim().min(1).max(200) });
+const schema = z.object({ memoId: z.uuid(), answer: z.string().trim().min(1).max(ANSWER_MAX) });
 
 /** Answers a night-review question; the memo is re-organized with the answer after the response. */
 export async function POST(req: Request) {

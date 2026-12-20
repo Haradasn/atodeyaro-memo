@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Message, MessageCreateParamsNonStreaming } from "@anthropic-ai/sdk/resources/messages";
 import { z } from "zod";
+import { TITLE_MAX } from "@/memos/limits";
 import { buildUserPrompt, DEFAULT_CATEGORIES, outputSchema, SYSTEM_PROMPT } from "@/ai/prompts/ja";
 
 export type Organized = {
@@ -45,9 +46,20 @@ export type MessagesClient = { messages: { create(params: MessageCreateParamsNon
 
 const orNull = (s: string | null) => (s === null || s.trim() === "" ? null : s.trim());
 
+/** The prompt asks for about 40 characters; a longer title is kept whole. Only a runaway one is cut, and it shows. */
+function fitTitle(t: string): string {
+  if (t.length <= TITLE_MAX) return t;
+  let out = "";
+  for (const c of t) {
+    if (out.length + c.length > TITLE_MAX - 1) break;
+    out += c;
+  }
+  return `${out}…`;
+}
+
 function organizedSchema(categories: string[]) {
   return z.object({
-    title: z.string().trim().min(1).transform((t) => [...t].slice(0, 40).join("")),
+    title: z.string().trim().min(1).transform(fitTitle),
     category: z.string().refine((c) => categories.includes(c), "unknown category"),
     deadline: z.string().nullable(),
     effortMinutes: z.number().nullable().transform((n) => (n !== null && Number.isInteger(n) && n >= 1 && n <= 10080 ? n : null)),

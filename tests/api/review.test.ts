@@ -102,6 +102,8 @@ test("回答すると、あいまいさが消え、回答つきで整理し直�
 test("回答の検証", async () => {
   expect((await post(ANSWER, { memoId: "nope", answer: "x" })).status).toBe(400);
   expect((await post(ANSWER, { memoId: crypto.randomUUID(), answer: " " })).status).toBe(400);
+  expect((await post(ANSWER, { memoId: crypto.randomUUID(), answer: "あ".repeat(1001) })).status).toBe(400);
+  expect((await post(ANSWER, { memoId: crypto.randomUUID(), answer: "あ".repeat(1000) })).status).toBe(404); // long enough is fine: only the memo is missing
   expect((await post(ANSWER, { memoId: crypto.randomUUID(), answer: "x" }, {})).status).toBe(401);
 });
 
